@@ -1,4 +1,4 @@
-<?php const DASH_VERSION = '1.0.2'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.0.3'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -36,6 +36,12 @@ th,td{text-align:left;padding:7px 12px}th{color:var(--mute);font-weight:600}
 tr:nth-child(even){background:#ffffff0d}
 a{color:#7dd3fc;font-weight:700}
 footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4px 0}
+@media (max-width:600px){
+  .row:first-child{flex-wrap:wrap;gap:8px}
+  .who{flex:1 1 100%;width:100%;min-width:0}
+  #call{height:84px;width:100%;max-width:none}
+  #dmrid{height:36px;width:100%;max-width:none;margin-top:0}
+}
 </style>
 </head>
 <body>
