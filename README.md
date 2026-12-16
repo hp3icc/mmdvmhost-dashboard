@@ -32,7 +32,7 @@ Se usan variables de entorno, que deben llegar al proceso PHP.
 | Variable | Valor por defecto | Uso |
 |---|---|---|
 | `DASH_SOURCE` | `log` | `log` o `mqtt` |
-| `DASH_LENGUAJE` | `ES` | Idioma predeterminado: `ES` o `EN`. Cada usuario puede cambiarlo con el botón |
+| `DASH_LANGUAGE` | `ES` | Idioma predeterminado: `ES` o `EN`. Cada usuario puede cambiarlo con el botón |
 | `DASH_INI` | `/opt/MMDVMHost/MMDVM.ini` | Configuración de MMDVMHost |
 | `DASH_LOGDIR` | `/var/log/mmdvmh` | Carpeta de logs |
 | `DASH_LOGPREFIX` | `MMDVMH` | Prefijo de los logs (`FileRoot`) |

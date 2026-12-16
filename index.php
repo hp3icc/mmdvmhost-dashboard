@@ -1,4 +1,4 @@
-<?php $lang = strtolower((string) getenv('DASH_LENGUAJE')) === 'en' ? 'en' : 'es'; ?>
+<?php $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
