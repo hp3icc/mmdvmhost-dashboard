@@ -1,4 +1,4 @@
-<?php $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.0.0'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -19,9 +19,10 @@ main{max-width:1150px;margin:auto;padding:18px 12px}
 .led{display:inline-block;border:1px solid #1d261655;border-radius:4px;padding:2px 12px;margin-left:6px;font-weight:700;opacity:.3}
 .led.on{opacity:1;background:var(--lcdink);color:var(--lcd)}
 #air{display:block;border:0;border-radius:5px;padding:10px 14px;margin:4px 0;font-size:1.25rem;font-weight:700;background:#1d261618}
-#air.on{background:var(--air);color:#fff;animation:glow 1.2s ease-in-out infinite alternate}
-@keyframes glow{to{box-shadow:0 0 22px var(--air)}}
-@media(prefers-reduced-motion:reduce){#air.on{animation:none}}
+#rx.on{background:#15803d;border-color:#15803d;color:#fff}
+#tx.on{background:#c81e1e;border-color:#c81e1e;color:#fff}
+.chip.rx{background:#15803d;color:#fff;opacity:1}
+.chip.tx{background:#c81e1e;color:#fff;opacity:1}
 #lang{font:inherit;font-weight:700;cursor:pointer;margin-left:14px;padding:2px 12px;border:1px solid #1d2616;border-radius:4px;background:transparent;color:inherit}
 section{border-radius:12px;overflow:hidden;margin-bottom:14px;background:#1b2250e6;border:1px solid #ffffff1f}
 h2{margin:0;padding:9px 16px;font-size:1.05rem;background:linear-gradient(90deg,var(--c),transparent)}
@@ -32,6 +33,7 @@ table{width:100%;border-collapse:collapse;white-space:nowrap}
 th,td{text-align:left;padding:7px 12px}th{color:var(--mute);font-weight:600}
 tr:nth-child(even){background:#ffffff0d}
 a{color:#7dd3fc;font-weight:700}
+footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4px 0}
 </style>
 </head>
 <body>
@@ -40,12 +42,18 @@ a{color:#7dd3fc;font-weight:700}
 <div class="row"><svg id="call" role="img"></svg><div><span class="led" id="tx">TX</span><span class="led" id="rx">RX</span><button type="button" id="lang"></button></div></div>
 <div class="row"><div><small data-t="state">Estado</small><b id="status">Cargando…</b></div><div id="info"></div></div>
 <div class="row"><div><small>TX</small><b id="ftx"></b></div><div><small>RX</small><b id="frx"></b></div></div>
-<div class="row"><div><small>Firmware MMDVM</small><b id="fw"></b></div></div>
 <div class="row"><div><small data-t="modesT">Modos</small><span id="modes"></span></div></div>
 <div id="air" aria-live="polite"></div>
+<div class="row"><div><small>Firmware MMDVM</small><b id="fw"></b></div></div>
 </div></div>
 <section style="--c:#c2571a"><h2 data-t="rfT">Actividad por RF (local)</h2><div class="scroll"><table id="rf"></table></div></section>
 <section style="--c:#0e8a9c"><h2 data-t="heardT">Últimas estaciones escuchadas</h2><div class="scroll"><table id="heard"></table></div></section>
+<footer>
+<p><a href="https://github.com/hp3icc/mmdvmhost-dashboard" target="_blank" rel="noopener noreferrer">MMDVMHost Dashboard</a> · Version: <?= DASH_VERSION ?> by HP3ICC</p>
+<?php if (is_file(__DIR__ . '/release.php')): include __DIR__ . '/release.php'; ?>
+<p><a title="Script Project by HP3ICC © 2018-<?php echo date('Y'); ?>" href="https://gitlab.com/hp3icc/doker/" target="_blank" rel="noopener noreferrer">Script project: MMDVMHost Docker</a> Rev: <?= htmlspecialchars($release ?? '') ?></p>
+<?php endif; ?>
+</footer>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -120,13 +128,14 @@ function render(d) {
     $('modes').replaceChildren(...Object.entries(s.modes).map(([n, on]) => {
       const c = el('span', n, on ? 'chip' : 'chip off');
       c.title = on ? t('on') : t('off');
+      const now = d.heard.find(r => r.active && r.mode === n);
+      if (now) c.className += now.src === 'RF' ? ' rx' : ' tx';
       return c;
     }));
     const live = d.heard.filter(r => r.active);
     $('rx').classList.toggle('on', live.some(r => r.src === 'RF'));
     $('tx').classList.toggle('on', live.some(r => r.src === 'RED'));
     $('status').textContent = live.length ? (live[0].src === 'RF' ? t('rxing') : t('txing')) + ' ' + live[0].mode : t('ready');
-    $('air').className = live.length ? 'on' : '';
     $('air').textContent = live.length
       ? live.map(r => `${r.from} → ${r.to || ''} (${r.mode}${r.slot ? ' TS' + r.slot : ''}, ${origin(r.src)})`).join(' | ')
       : t('wait');

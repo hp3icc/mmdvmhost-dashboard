@@ -2,13 +2,12 @@
 
 Dashboard web ligero en PHP para [MMDVMHost](https://github.com/g4klx/MMDVM-Host). Lee el log de MMDVMHost o, de forma opcional, el JSON que publican por MQTT las versiones nuevas.
 
-> **Estado: experimental.** Aún no se ha probado con tráfico real. El modo MQTT, en particular, puede necesitar ajustes en los nombres de los campos JSON.
-
 ## Funciones
-- Datos de la estación, frecuencias, temperatura de la CPU y modos activos
+- Panel estilo LCD con datos de la estación, frecuencias, firmware de la MMDVM, temperatura y modos
+- Indicadores RX/TX e idioma español o inglés
 - Transmisión en curso, actividad local por RF y últimas estaciones escuchadas
 - DMR, D-Star, YSF, P25, NXDN y M17, con enlace a QRZ
-- Tema claro y oscuro, adaptado a móvil, sin frameworks ni dependencias externas
+- Adaptado a móvil, sin frameworks ni dependencias externas
 
 ## Requisitos
 - PHP 7.4 u 8.x (CGI o FPM) y un servidor web (lighttpd, nginx o Apache)
@@ -16,18 +15,38 @@ Dashboard web ligero en PHP para [MMDVMHost](https://github.com/g4klx/MMDVM-Host
 - Solo para MQTT: `mosquitto-clients` y un broker
 
 ## Instalación
-```bash
-git clone https://github.com/hp3icc/mmdvmhost-dashboard.git /var/www/dashboard
-```
-Apunta la raíz del servidor web a esa carpeta, con `index.php` como índice.
+Ejemplo para Debian, Raspberry Pi OS y Ubuntu, con MMDVMHost ya funcionando en el mismo equipo.
 
-Prueba rápida sin servidor web:
 ```bash
-php -S 0.0.0.0:8080 -t /var/www/dashboard
+sudo apt update
+sudo apt install git lighttpd php-cgi
+sudo git clone https://github.com/hp3icc/mmdvmhost-dashboard.git /var/www/dashboard
+sudo sed -i 's|^server.document-root.*|server.document-root = "/var/www/dashboard"|' /etc/lighttpd/lighttpd.conf
+sudo lighty-enable-mod fastcgi fastcgi-php
+sudo systemctl restart lighttpd
+```
+
+El cambio de raíz reemplaza la página que lighttpd estuviera sirviendo. Abre `http://IP-del-equipo/`.
+
+El usuario del servidor web (`www-data`) debe poder leer `MMDVM.ini` y los logs.
+
+Para actualizar:
+```bash
+sudo git -C /var/www/dashboard pull
 ```
 
 ## Configuración
-Se usan variables de entorno, que deben llegar al proceso PHP.
+Se usan variables de entorno. Para definirlas en lighttpd, ejecuta `sudo systemctl edit lighttpd` y añade las que necesites, con las rutas de tu instalación:
+
+```ini
+[Service]
+Environment=DASH_LANGUAGE=ES
+Environment=DASH_INI=/etc/MMDVM.ini
+Environment=DASH_LOGDIR=/var/log/mmdvm
+Environment=DASH_LOGPREFIX=MMDVM
+```
+
+Después ejecuta `sudo systemctl restart lighttpd`.
 
 | Variable | Valor por defecto | Uso |
 |---|---|---|
@@ -43,21 +62,31 @@ Se usan variables de entorno, que deben llegar al proceso PHP.
 
 Los logs de MMDVMHost se interpretan como UTC; la página muestra la hora local del navegador.
 
-## Docker (Alpine con lighttpd)
-En el Dockerfile, con `git`, `lighttpd` y `php-cgi` ya instalados y FastCGI configurado:
-```dockerfile
-RUN git clone https://github.com/hp3icc/mmdvmhost-dashboard.git /var/www/dashboard && \
-    chmod +x /var/www/dashboard/mqtt-collector.sh && \
-    sed -i 's|server.document-root =.*|server.document-root = "/var/www/dashboard"|' /etc/lighttpd/lighttpd.conf && \
-    echo 'index-file.names += ( "index.php" )' >> /etc/lighttpd/lighttpd.conf
-```
-Elimina la instalación y el arranque del dashboard anterior (`logtailer.py`) y el puerto `5678`.
+## MQTT (opcional)
+Para versiones de MMDVMHost que publican por MQTT en lugar de escribir logs. Este modo es experimental.
 
-## MQTT
-Requiere un MMDVMHost con soporte MQTT, con `[MQTT]` configurado y `MQTTLevel=1` en `[Log]`. Define `DASH_SOURCE=mqtt` y ejecuta el recolector en segundo plano:
-```bash
-/var/www/dashboard/mqtt-collector.sh &
+1. Instala el broker y el cliente: `sudo apt install mosquitto mosquitto-clients`
+2. Configura `[MQTT]` en `MMDVM.ini` y `MQTTLevel=1` en `[Log]`.
+3. Crea `/etc/systemd/system/mmdvm-dashboard-mqtt.service`:
+
+```ini
+[Unit]
+Description=Recolector MQTT del dashboard MMDVMHost
+After=network.target mosquitto.service
+
+[Service]
+User=www-data
+RuntimeDirectory=mmdvm-dashboard
+Environment=DASH_MQTT_FILE=/run/mmdvm-dashboard/mqtt.jsonl
+ExecStart=/bin/sh /var/www/dashboard/mqtt-collector.sh
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
 ```
+
+4. Activa el servicio: `sudo systemctl enable --now mmdvm-dashboard-mqtt`
+5. En `sudo systemctl edit lighttpd`, añade bajo `[Service]` las líneas `Environment=DASH_SOURCE=mqtt` y `Environment=DASH_MQTT_FILE=/run/mmdvm-dashboard/mqtt.jsonl`, y reinicia lighttpd.
 
 ## Seguridad
 El dashboard es de solo lectura, no tiene inicio de sesión y muestra indicativos y frecuencias. No publica las contraseñas de `MMDVM.ini`. Protégelo si lo expones a Internet.
