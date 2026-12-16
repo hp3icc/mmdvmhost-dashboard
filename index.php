@@ -1,4 +1,4 @@
-<?php const DASH_VERSION = '1.0.1'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.0.2'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -15,8 +15,9 @@ main{max-width:1150px;margin:auto;padding:18px 12px}
 .row{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;padding:8px 0;border-top:1px solid #1d261630}
 .row:first-child{border:0;justify-content:space-between}
 .row small{text-transform:uppercase;margin-right:8px}.row b{font-size:1.15rem}
-.who{flex:1;min-width:0}#dmrid{font-size:.95rem;font-weight:700;letter-spacing:.12em}
+.who{flex:1;min-width:0}
 #call{display:block;height:clamp(34px,8vw,58px);max-width:100%;fill:currentColor}
+#dmrid{display:block;height:clamp(14px,3vw,22px);max-width:100%;fill:currentColor;opacity:.85;margin-top:2px}
 .led{display:inline-block;border:1px solid #1d261655;border-radius:4px;padding:2px 12px;margin-left:6px;font-weight:700;opacity:.3}
 .led.on{opacity:1;background:var(--lcdink);color:var(--lcd)}
 #air{display:block;border:0;border-radius:5px;padding:10px 14px;margin:4px 0;font-size:1.25rem;font-weight:700;background:#1d261618}
@@ -40,7 +41,7 @@ footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4p
 <body>
 <main>
 <div class="bezel"><div class="lcd">
-<div class="row"><div class="who"><svg id="call" role="img" preserveAspectRatio="xMinYMid meet"></svg><div id="dmrid"></div></div><div><span class="led" id="tx">TX</span><span class="led" id="rx">RX</span><button type="button" id="lang"></button></div></div>
+<div class="row"><div class="who"><svg id="call" role="img" preserveAspectRatio="xMinYMid meet"></svg><svg id="dmrid" role="img" preserveAspectRatio="xMinYMid meet"></svg></div><div><span class="led" id="tx">TX</span><span class="led" id="rx">RX</span><button type="button" id="lang"></button></div></div>
 <div class="row"><div><small data-t="state">Estado</small><b id="status">Cargando…</b></div><div id="info"></div></div>
 <div class="row"><div><small>TX</small><b id="ftx"></b></div><div><small>RX</small><b id="frx"></b></div></div>
 <div class="row"><div><small data-t="modesT">Modos</small><span id="modes"></span></div></div>
@@ -67,7 +68,7 @@ function el(tag, text, cls) {
 // Letras de matriz de puntos 5x7 (una columna por byte), sin fuentes externas
 const F = {}, G = '3E5149453E 00427F4000 4261514946 2141454B31 1814127F10 2745454539 3C4A494930 0171090503 3649494936 064949291E 7E1111117E 7F49494936 3E41414122 7F4141221C 7F49494941 7F09090901 3E4149497A 7F0808087F 00417F4100 2040413F01 7F08142241 7F40404040 7F020C027F 7F0408107F 3E4141413E 7F09090906 3E4151215E 7F09192946 4649494931 01017F0101 3F4040403F 1F2040201F 3F4038403F 6314081463 0708700807 6151494543 0808080808 2010080402'.split(' ');
 [...'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-/'].forEach((c, i) => F[c] = G[i]);
-function dots(text) {
+function dots(text, target) {
   let out = '';
   [...text.toUpperCase()].forEach((c, n) => {
     for (let x = 0; x < 5; x++) {
@@ -75,9 +76,9 @@ function dots(text) {
       for (let y = 0; y < 7; y++) out += `<circle cx="${n * 6 + x + .5}" cy="${y + .5}" r=".46" opacity="${bits >> y & 1 ? 1 : .08}"/>`;
     }
   });
-  $('call').setAttribute('viewBox', `0 0 ${text.length * 6 - 1} 7`);
-  $('call').setAttribute('aria-label', text);
-  $('call').innerHTML = out;
+  target.setAttribute('viewBox', `0 0 ${text.length * 6 - 1} 7`);
+  target.setAttribute('aria-label', text);
+  target.innerHTML = out;
 }
 const T = {
   es: {state:'Estado', modesT:'Modos', rfT:'Actividad por RF (local)', heardT:'Últimas estaciones escuchadas', wait:'En espera', ready:'Listo', rxing:'Recibiendo', txing:'Transmitiendo', nofw:'sin datos todavía', loading:'Cargando…', error:'Sin respuesta de api.php, reintentando', onair:'en el aire', empty:'Aún no hay actividad registrada.', on:'Activo', off:'Apagado', net:'RED', button:'English',
@@ -121,8 +122,8 @@ function table(id, rows) {
 function render(d) {
     const s = d.station;
     const mhz = f => (f / 1e6).toFixed(4) + ' MHz';
-    dots(s.call);
-    $('dmrid').textContent = s.id;
+    dots(s.call, $('call'));
+    dots(String(s.id), $('dmrid'));
     $('info').textContent = [s.location, s.temp !== null && 'CPU ' + s.temp + ' °C'].filter(Boolean).join(' | ');
     $('ftx').textContent = mhz(s.tx);
     $('frx').textContent = mhz(s.rx);
