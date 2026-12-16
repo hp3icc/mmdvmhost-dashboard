@@ -1,5 +1,6 @@
+<?php $lang = strtolower((string) getenv('DASH_LENGUAJE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
-<html lang="es">
+<html lang="<?= $lang ?>">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,15 +18,15 @@ main{max-width:1150px;margin:auto;padding:18px 12px}
 #call{height:clamp(34px,8vw,58px);max-width:65%;fill:currentColor}
 .led{display:inline-block;border:1px solid #1d261655;border-radius:4px;padding:2px 12px;margin-left:6px;font-weight:700;opacity:.3}
 .led.on{opacity:1;background:var(--lcdink);color:var(--lcd)}
-#air{margin:14px 0;padding:14px 20px;border-radius:10px;font-size:1.35rem;font-weight:700;background:linear-gradient(90deg,#14805e,#0e7490)}
-#air.on{background:var(--air);animation:glow 1.2s ease-in-out infinite alternate}
-@keyframes glow{to{box-shadow:0 0 30px var(--air)}}
+#air{display:block;border:0;border-radius:5px;padding:10px 14px;margin:4px 0;font-size:1.25rem;font-weight:700;background:#1d261618}
+#air.on{background:var(--air);color:#fff;animation:glow 1.2s ease-in-out infinite alternate}
+@keyframes glow{to{box-shadow:0 0 22px var(--air)}}
 @media(prefers-reduced-motion:reduce){#air.on{animation:none}}
+#lang{font:inherit;font-weight:700;cursor:pointer;margin-left:14px;padding:2px 12px;border:1px solid #1d2616;border-radius:4px;background:transparent;color:inherit}
 section{border-radius:12px;overflow:hidden;margin-bottom:14px;background:#1b2250e6;border:1px solid #ffffff1f}
 h2{margin:0;padding:9px 16px;font-size:1.05rem;background:linear-gradient(90deg,var(--c),transparent)}
-.pad{padding:12px 16px}
-.chip{display:inline-block;border-radius:6px;padding:4px 14px;margin:0 8px 6px 0;font-weight:700;background:var(--c);color:#10142e}
-.chip.off{background:#ffffff14;color:var(--mute);font-weight:400}
+.chip{display:inline-block;border-radius:4px;padding:1px 10px;margin-right:8px;font-weight:700;background:var(--lcdink);color:var(--lcd)}
+.chip.off{background:none;color:inherit;opacity:.35;font-weight:400}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;white-space:nowrap}
 th,td{text-align:left;padding:7px 12px}th{color:var(--mute);font-weight:600}
@@ -36,15 +37,15 @@ a{color:#7dd3fc;font-weight:700}
 <body>
 <main>
 <div class="bezel"><div class="lcd">
-<div class="row"><svg id="call" role="img"></svg><div><span class="led" id="tx">TX</span><span class="led" id="rx">RX</span></div></div>
-<div class="row"><div><small>Estado</small><b id="status">Cargando…</b></div><div id="info"></div></div>
+<div class="row"><svg id="call" role="img"></svg><div><span class="led" id="tx">TX</span><span class="led" id="rx">RX</span><button type="button" id="lang"></button></div></div>
+<div class="row"><div><small data-t="state">Estado</small><b id="status">Cargando…</b></div><div id="info"></div></div>
 <div class="row"><div><small>TX</small><b id="ftx"></b></div><div><small>RX</small><b id="frx"></b></div></div>
 <div class="row"><div><small>Firmware MMDVM</small><b id="fw"></b></div></div>
+<div class="row"><div><small data-t="modesT">Modos</small><span id="modes"></span></div></div>
+<div id="air" aria-live="polite"></div>
 </div></div>
-<div id="air" aria-live="polite">En espera</div>
-<section style="--c:#6d4fe0"><h2>Modos</h2><div class="pad" id="modes"></div></section>
-<section style="--c:#c2571a"><h2>Actividad por RF (local)</h2><div class="scroll"><table id="rf"></table></div></section>
-<section style="--c:#0e8a9c"><h2>Últimas estaciones escuchadas</h2><div class="scroll"><table id="heard"></table></div></section>
+<section style="--c:#c2571a"><h2 data-t="rfT">Actividad por RF (local)</h2><div class="scroll"><table id="rf"></table></div></section>
+<section style="--c:#0e8a9c"><h2 data-t="heardT">Últimas estaciones escuchadas</h2><div class="scroll"><table id="heard"></table></div></section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -69,60 +70,78 @@ function dots(text) {
   $('call').setAttribute('aria-label', text);
   $('call').innerHTML = out;
 }
-const COLORS = {'D-Star':'#60a5fa', DMR:'#f472b6', YSF:'#fbbf24', P25:'#34d399', NXDN:'#c4b5fd', M17:'#fb923c'};
-function station(cs) {
-  const base = cs.split(/[\s\/-]/)[0];
-  if (!/^[A-Z0-9]{1,3}\d[A-Z]{1,4}$/i.test(base)) return el('td', cs);
-  const td = el('td'), a = el('a', cs);
-  a.href = 'https://www.qrz.com/db/' + base; a.target = '_blank'; a.rel = 'noopener';
-  td.append(a); return td;
+const T = {
+  es: {state:'Estado', modesT:'Modos', rfT:'Actividad por RF (local)', heardT:'Últimas estaciones escuchadas', wait:'En espera', ready:'Listo', rxing:'Recibiendo', txing:'Transmitiendo', nofw:'sin datos todavía', loading:'Cargando…', error:'Sin respuesta de api.php, reintentando', onair:'en el aire', empty:'Aún no hay actividad registrada.', on:'Activo', off:'Apagado', net:'RED', button:'English',
+    cols:['Hora','Modo','Indicativo','Destino','Origen','Duración','Pérdida','BER','RSSI']},
+  en: {state:'Status', modesT:'Modes', rfT:'Local RF activity', heardT:'Last heard', wait:'Standing by', ready:'Ready', rxing:'Receiving', txing:'Transmitting', nofw:'no data yet', loading:'Loading…', error:'No reply from api.php, retrying', onair:'on air', empty:'No activity recorded yet.', on:'Enabled', off:'Disabled', net:'NET', button:'Español',
+    cols:['Time','Mode','Callsign','Target','Source','Duration','Loss','BER','RSSI']}
+};
+let lang = '<?= $lang ?>', last = null;
+try { const saved = localStorage.getItem('dashLang'); if (T[saved]) lang = saved; } catch (e) {}
+const t = k => T[lang][k];
+const origin = v => v === 'RED' ? t('net') : (v || '');
+function translate() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-t]').forEach(e => e.textContent = t(e.dataset.t));
+  $('lang').textContent = t('button');
+  if (last) render(last);
+  else { $('status').textContent = t('loading'); $('air').textContent = t('wait'); }
 }
 const val = (v, unit = '') => v === undefined ? '' : v + unit;
 function table(id, rows) {
   const head = el('tr');
-  ['Hora','Modo','Indicativo','Destino','Origen','Duración','Pérdida','BER','RSSI'].forEach(h => head.append(el('th', h)));
+  t('cols').forEach(h => head.append(el('th', h)));
   $(id).replaceChildren(head, ...rows.map(r => {
     const tr = el('tr');
-    tr.append(el('td', new Date(r.time * 1000).toLocaleTimeString()),
+    tr.append(el('td', new Date(r.time * 1000).toLocaleTimeString(lang)),
       el('td', r.mode + (r.slot ? ' TS' + r.slot : '')), station(r.from),
-      el('td', val(r.to)), el('td', val(r.src)),
-      el('td', r.active ? 'en el aire' : val(r.secs, ' s')),
+      el('td', val(r.to)), el('td', origin(r.src)),
+      el('td', r.active ? t('onair') : val(r.secs, ' s')),
       el('td', val(r.loss, '%')), el('td', val(r.ber, '%')), el('td', val(r.rssi, ' dBm')));
     return tr;
   }));
-  if (!rows.length) { const td = el('td', 'Aún no hay actividad registrada.'); td.colSpan = 9; const tr = el('tr'); tr.append(td); $(id).append(tr); }
+  if (!rows.length) { const td = el('td', t('empty')); td.colSpan = 9; const tr = el('tr'); tr.append(td); $(id).append(tr); }
 }
-async function refresh() {
-  try {
-    const d = await (await fetch('api.php', {cache: 'no-store'})).json(), s = d.station;
+function render(d) {
+    const s = d.station;
     const mhz = f => (f / 1e6).toFixed(4) + ' MHz';
     dots(s.call);
     $('info').textContent = [s.location, s.id && 'ID ' + s.id, s.temp !== null && 'CPU ' + s.temp + ' °C'].filter(Boolean).join(' | ');
     $('ftx').textContent = mhz(s.tx);
     $('frx').textContent = mhz(s.rx);
-    $('fw').textContent = d.firmware || 'sin datos todavía';
+    $('fw').textContent = d.firmware || t('nofw');
     $('modes').replaceChildren(...Object.entries(s.modes).map(([n, on]) => {
       const c = el('span', n, on ? 'chip' : 'chip off');
-      c.style.setProperty('--c', COLORS[n]);
-      c.title = on ? 'Activo' : 'Apagado';
+      c.title = on ? t('on') : t('off');
       return c;
     }));
     const live = d.heard.filter(r => r.active);
     $('rx').classList.toggle('on', live.some(r => r.src === 'RF'));
     $('tx').classList.toggle('on', live.some(r => r.src === 'RED'));
-    $('status').textContent = live.length ? (live[0].src === 'RF' ? 'Recibiendo ' : 'Transmitiendo ') + live[0].mode : 'Listo';
+    $('status').textContent = live.length ? (live[0].src === 'RF' ? t('rxing') : t('txing')) + ' ' + live[0].mode : t('ready');
     $('air').className = live.length ? 'on' : '';
     $('air').textContent = live.length
-      ? live.map(r => `${r.from} → ${r.to || ''} (${r.mode}${r.slot ? ' TS' + r.slot : ''}, ${r.src || ''})`).join(' | ')
-      : 'En espera';
+      ? live.map(r => `${r.from} → ${r.to || ''} (${r.mode}${r.slot ? ' TS' + r.slot : ''}, ${origin(r.src)})`).join(' | ')
+      : t('wait');
     table('rf', d.heard.filter(r => r.src === 'RF').slice(0, 10));
     const seen = new Set();
     table('heard', d.heard.filter(r => !seen.has(r.from) && seen.add(r.from)).slice(0, 30));
+}
+async function refresh() {
+  try {
+    last = await (await fetch('api.php', {cache: 'no-store'})).json();
+    render(last);
   } catch (e) {
-    $('status').textContent = 'Sin respuesta de api.php, reintentando';
+    $('status').textContent = t('error');
   }
   setTimeout(refresh, 2000);
 }
+$('lang').onclick = () => {
+  lang = lang === 'es' ? 'en' : 'es';
+  try { localStorage.setItem('dashLang', lang); } catch (e) {}
+  translate();
+};
+translate();
 refresh();
 </script>
 </body>
