@@ -87,6 +87,13 @@ function translate() {
   if (last) render(last);
   else { $('status').textContent = t('loading'); $('air').textContent = t('wait'); }
 }
+function station(cs) {
+  const base = cs.split(/[\s\/-]/)[0];
+  if (!/^[A-Z0-9]{1,3}\d[A-Z]{1,4}$/i.test(base)) return el('td', cs);
+  const td = el('td'), a = el('a', cs);
+  a.href = 'https://www.qrz.com/db/' + base; a.target = '_blank'; a.rel = 'noopener';
+  td.append(a); return td;
+}
 const val = (v, unit = '') => v === undefined ? '' : v + unit;
 function table(id, rows) {
   const head = el('tr');
