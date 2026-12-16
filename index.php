@@ -1,4 +1,4 @@
-<?php const DASH_VERSION = '1.0.0'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.0.1'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -15,7 +15,8 @@ main{max-width:1150px;margin:auto;padding:18px 12px}
 .row{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;padding:8px 0;border-top:1px solid #1d261630}
 .row:first-child{border:0;justify-content:space-between}
 .row small{text-transform:uppercase;margin-right:8px}.row b{font-size:1.15rem}
-#call{height:clamp(34px,8vw,58px);max-width:65%;fill:currentColor}
+.who{flex:1;min-width:0}#dmrid{font-size:.95rem;font-weight:700;letter-spacing:.12em}
+#call{display:block;height:clamp(34px,8vw,58px);max-width:100%;fill:currentColor}
 .led{display:inline-block;border:1px solid #1d261655;border-radius:4px;padding:2px 12px;margin-left:6px;font-weight:700;opacity:.3}
 .led.on{opacity:1;background:var(--lcdink);color:var(--lcd)}
 #air{display:block;border:0;border-radius:5px;padding:10px 14px;margin:4px 0;font-size:1.25rem;font-weight:700;background:#1d261618}
@@ -39,7 +40,7 @@ footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4p
 <body>
 <main>
 <div class="bezel"><div class="lcd">
-<div class="row"><svg id="call" role="img"></svg><div><span class="led" id="tx">TX</span><span class="led" id="rx">RX</span><button type="button" id="lang"></button></div></div>
+<div class="row"><div class="who"><svg id="call" role="img" preserveAspectRatio="xMinYMid meet"></svg><div id="dmrid"></div></div><div><span class="led" id="tx">TX</span><span class="led" id="rx">RX</span><button type="button" id="lang"></button></div></div>
 <div class="row"><div><small data-t="state">Estado</small><b id="status">Cargando…</b></div><div id="info"></div></div>
 <div class="row"><div><small>TX</small><b id="ftx"></b></div><div><small>RX</small><b id="frx"></b></div></div>
 <div class="row"><div><small data-t="modesT">Modos</small><span id="modes"></span></div></div>
@@ -121,7 +122,8 @@ function render(d) {
     const s = d.station;
     const mhz = f => (f / 1e6).toFixed(4) + ' MHz';
     dots(s.call);
-    $('info').textContent = [s.location, s.id && 'ID ' + s.id, s.temp !== null && 'CPU ' + s.temp + ' °C'].filter(Boolean).join(' | ');
+    $('dmrid').textContent = s.id;
+    $('info').textContent = [s.location, s.temp !== null && 'CPU ' + s.temp + ' °C'].filter(Boolean).join(' | ');
     $('ftx').textContent = mhz(s.tx);
     $('frx').textContent = mhz(s.rx);
     $('fw').textContent = d.firmware || t('nofw');

@@ -84,6 +84,13 @@ function parse_mqtt(array &$list, array &$open, &$mode) {
     }
 }
 
+// ID de [DMR] o [General]; si tiene 7 dígitos se le añade DEVICEID (si existe)
+function station_id(array $ini) {
+    $id = $ini['DMR']['Id'] ?? $ini['General']['Id'] ?? '';
+    $dev = cfg('DEVICEID', '');
+    return strlen($id) === 7 && preg_match('/^\d\d$/', $dev) ? $id . $dev : $id;
+}
+
 // Solo se leen claves concretas: el .ini puede contener contraseñas
 function station() {
     $ini = []; $s = '';
@@ -102,7 +109,7 @@ function station() {
     $temp = @file_get_contents('/sys/class/thermal/thermal_zone0/temp');
     return [
         'call' => $ini['General']['Callsign'] ?? cfg('CALLSIGN', 'NOCALL'),
-        'id' => $ini['General']['Id'] ?? '',
+        'id' => station_id($ini),
         'location' => $ini['Info']['Location'] ?? '',
         'rx' => (int) ($ini['Info']['RXFrequency'] ?? 0),
         'tx' => (int) ($ini['Info']['TXFrequency'] ?? 0),
