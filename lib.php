@@ -110,3 +110,31 @@ function station() {
         'temp' => $temp ? round($temp / 1000, 1) : null,
     ];
 }
+
+// El firmware solo se anuncia al arrancar MMDVMHost, por eso se guarda en caché
+function firmware($source) {
+    $cache = sys_get_temp_dir() . '/mmdvm-firmware.txt';
+    $found = null;
+    if ($source === 'mqtt') {
+        foreach (tail_lines(cfg('DASH_MQTT_FILE', '/tmp/mmdvm-mqtt.jsonl')) as $line) {
+            $p = explode("\t", $line, 2);
+            $j = isset($p[1]) ? json_decode($p[1], true) : null;
+            if (isset($j['Modem']['description'])) $found = $j['Modem']['description'];
+        }
+    } else {
+        $files = glob(cfg('DASH_LOGDIR', '/var/log/mmdvmh') . '/' . cfg('DASH_LOGPREFIX', 'MMDVMH') . '*.log') ?: [];
+        rsort($files);
+        foreach ($files as $f) {
+            $h = @fopen($f, 'rb');
+            if (!$h) continue;
+            while (($l = fgets($h)) !== false) {
+                if (preg_match('/MMDVM protocol version: \d+, description: (.+)/', $l, $m)) $found = trim($m[1]);
+            }
+            fclose($h);
+            if ($found !== null) break;
+        }
+    }
+    if ($found === null) return @file_get_contents($cache) ?: '';
+    @file_put_contents($cache, $found);
+    return $found;
+}
