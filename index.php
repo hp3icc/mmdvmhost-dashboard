@@ -1,4 +1,4 @@
-<?php const DASH_VERSION = '1.0.4'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.0.8'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -89,9 +89,9 @@ function dots(text, target) {
 }
 const T = {
   es: {state:'Estado', modesT:'Modos', rfT:'Actividad por RF (local)', heardT:'Últimas estaciones escuchadas', wait:'En espera', ready:'Listo', rxing:'Recibiendo', txing:'Transmitiendo', nofw:'sin datos todavía', loading:'Cargando…', error:'Sin respuesta de api.php, reintentando', onair:'en el aire', empty:'Aún no hay actividad registrada.', on:'Activo', off:'Apagado', net:'RED', button:'English',
-    cols:['Hora','Modo','Indicativo','Destino','Origen','Duración','Pérdida','BER','RSSI']},
+    cols:['Hora','Modo','Indicativo','Nombre','Destino','Origen','Duración','Pérdida','BER','RSSI']},
   en: {state:'Status', modesT:'Modes', rfT:'Local RF activity', heardT:'Last heard', wait:'Standing by', ready:'Ready', rxing:'Receiving', txing:'Transmitting', nofw:'no data yet', loading:'Loading…', error:'No reply from api.php, retrying', onair:'on air', empty:'No activity recorded yet.', on:'Enabled', off:'Disabled', net:'NET', button:'Español',
-    cols:['Time','Mode','Callsign','Target','Source','Duration','Loss','BER','RSSI']}
+    cols:['Time','Mode','Callsign','Name','Target','Source','Duration','Loss','BER','RSSI']}
 };
 let lang = '<?= $lang ?>', last = null;
 try { const saved = localStorage.getItem('dashLang'); if (T[saved]) lang = saved; } catch (e) {}
@@ -118,13 +118,13 @@ function table(id, rows) {
   $(id).replaceChildren(head, ...rows.map(r => {
     const tr = el('tr');
     tr.append(el('td', new Date(r.time * 1000).toLocaleTimeString(lang)),
-      el('td', r.mode + (r.slot ? ' TS' + r.slot : '')), station(r.from),
+      el('td', r.mode + (r.slot ? ' TS' + r.slot : '')), station(r.from), el('td', val(r.name)),
       el('td', val(r.to)), el('td', origin(r.src)),
       el('td', r.active ? t('onair') : val(r.secs, ' s')),
       el('td', val(r.loss, '%')), el('td', val(r.ber, '%')), el('td', val(r.rssi, ' dBm')));
     return tr;
   }));
-  if (!rows.length) { const td = el('td', t('empty')); td.colSpan = 9; const tr = el('tr'); tr.append(td); $(id).append(tr); }
+  if (!rows.length) { const td = el('td', t('empty')); td.colSpan = 10; const tr = el('tr'); tr.append(td); $(id).append(tr); }
 }
 function render(d) {
     const s = d.station;
@@ -148,7 +148,7 @@ function render(d) {
     $('tx').classList.toggle('on', live.some(r => r.src === 'RED'));
     $('status').textContent = live.length ? (live[0].src === 'RF' ? t('rxing') : t('txing')) + ' ' + live[0].mode : t('ready');
     $('air').textContent = live.length
-      ? live.map(r => `${r.from} → ${r.to || ''} (${r.mode}${r.slot ? ' TS' + r.slot : ''}, ${origin(r.src)})`).join(' | ')
+      ? live.map(r => `${r.from}${r.name ? ' · ' + r.name : ''} → ${r.to || ''} (${r.mode}${r.slot ? ' TS' + r.slot : ''}, ${origin(r.src)})`).join(' | ')
       : t('wait');
     table('rf', d.heard.filter(r => r.src === 'RF').slice(0, 10));
     const seen = new Set();

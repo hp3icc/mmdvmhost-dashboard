@@ -145,3 +145,83 @@ function firmware($source) {
     @file_put_contents($cache, $found);
     return $found;
 }
+
+// NXDN: cambia el ID por el indicativo usando NXDN.csv; sin archivo o sin coincidencia deja el ID
+function nxdn_callsigns(array $list) {
+    $file = cfg('DASH_NXDN_CSV', '/opt/data-files/NXDN.csv');
+    $want = [];
+    foreach ($list as $t) {
+        if ($t['mode'] === 'NXDN' && preg_match('/^[0-9]+$/', (string) $t['from'])) $want[(int) $t['from']] = true;
+    }
+    if (!$want || !is_file($file) || !is_readable($file)) return $list;
+    $h = @fopen($file, 'rb');
+    if (!$h) return $list;
+    $calls = [];
+    while (($line = fgets($h, 4096)) !== false) {
+        if (!preg_match('/^(?:\xEF\xBB\xBF)?[\s"]*(\d+)"?[\s,;]+"?([A-Za-z0-9\/-]{3,10})(?![^\s",;])/', $line, $m)) continue;
+        if (isset($want[(int) $m[1]])) $calls[(int) $m[1]] = strtoupper($m[2]);
+    }
+    fclose($h);
+    foreach ($list as $i => $t) {
+        if ($t['mode'] === 'NXDN' && preg_match('/^[0-9]+$/', (string) $t['from']) && isset($calls[(int) $t['from']])) {
+            $list[$i]['from'] = $calls[(int) $t['from']];
+        }
+    }
+    return $list;
+}
+
+// Indicativo => nombre según los listados (id, indicativo, nombre, apellido), con caché en /tmp
+function lookup_names($group, array $files, array $calls) {
+    $files = array_values(array_filter($files, 'is_readable'));
+    if (!$files) return [];
+    $stamp = implode(',', array_map(function ($f) { return $f . filemtime($f) . filesize($f); }, $files));
+    $cache = sys_get_temp_dir() . "/mmdvm-names-$group.json";
+    $c = json_decode((string) @file_get_contents($cache), true);
+    if (!isset($c['stamp']) || $c['stamp'] !== $stamp) $c = ['stamp' => $stamp, 'names' => []];
+    $want = array_diff_key($calls, $c['names']);
+    if (!$want) return $c['names'];
+    $found = [];
+    foreach ($files as $f) {
+        $h = @fopen($f, 'rb');
+        if (!$h) continue;
+        while (($line = fgets($h, 4096)) !== false) {
+            if (!preg_match('/^[\s"]*\d+"?[\s,;]+"?([A-Za-z0-9]{3,10})/', $line, $m)) continue;
+            $call = strtoupper($m[1]);
+            if (!isset($want[$call]) || isset($found[$call])) continue;
+            if (preg_match('/[,;\t]/', $line)) {
+                $p = preg_split('/[,;\t]/', rtrim($line));
+                $name = ($p[2] ?? '') . (substr($f, -4) === '.csv' ? ' ' . ($p[3] ?? '') : '');
+            } else {
+                $name = preg_split('/\s+/', trim($line), 3)[2] ?? '';
+            }
+            $name = trim($name, " \"\r\n");
+            if ($name !== '') $found[$call] = $name;
+        }
+        fclose($h);
+    }
+    foreach ($want as $call => $x) $c['names'][$call] = $found[$call] ?? '';
+    @file_put_contents($cache, json_encode($c, JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+    return $c['names'];
+}
+
+function add_names(array $list) {
+    $calls = [];
+    foreach ($list as $i => $t) {
+        $base = strtoupper((string) (preg_split('/[\s\/-]/', trim($t['from']))[0] ?? ''));
+        if (preg_match('/^[A-Z0-9]{1,3}[0-9][A-Z]{1,4}$/', $base)) { $calls[$base] = true; $list[$i]['base'] = $base; }
+    }
+    if (!$calls) return $list;
+    $dir = cfg('DASH_DATADIR', '/opt/data-files');
+    $dmr = lookup_names('dmr', ["$dir/DMRIds.dat", "$dir/DMRId.dat"], $calls);
+    $nxdn = lookup_names('nxdn', [cfg('DASH_NXDN_CSV', "$dir/NXDN.csv")], $calls);
+    foreach ($list as $i => $t) {
+        if (!isset($t['base'])) continue;
+        $b = $t['base'];
+        $a = $t['mode'] === 'NXDN' ? $nxdn : $dmr;
+        $z = $t['mode'] === 'NXDN' ? $dmr : $nxdn;
+        $name = !empty($a[$b]) ? $a[$b] : ($z[$b] ?? '');
+        if ($name !== '') $list[$i]['name'] = $name;
+        unset($list[$i]['base']);
+    }
+    return $list;
+}
