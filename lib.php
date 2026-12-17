@@ -145,25 +145,3 @@ function firmware($source) {
     @file_put_contents($cache, $found);
     return $found;
 }
-
-// Cambia los ID numéricos de NXDN por indicativos usando un CSV local (id,indicativo,...)
-function nxdn_callsigns(array &$list) {
-    $want = [];
-    foreach ($list as $t) if ($t['mode'] === 'NXDN' && ctype_digit($t['from'])) $want[(int) $t['from']] = null;
-    if (!$want) return;
-    $h = @fopen(cfg('DASH_NXDN_CSV', '/opt/data-files/NXDN.csv'), 'rb');
-    if (!$h) return;
-    while (($line = fgets($h)) !== false) {
-        $p = preg_split('/[,;\t]/', $line);
-        if (count($p) < 2) $p = preg_split('/\s+/', trim($line));
-        $id = trim($p[0], " \"\xEF\xBB\xBF");
-        if (!ctype_digit($id) || !array_key_exists((int) $id, $want)) continue;
-        $call = strtoupper(trim($p[1] ?? '', " \"\r\n"));
-        if (preg_match('/^[A-Z0-9\/-]{3,10}$/', $call)) $want[(int) $id] = $call;
-    }
-    fclose($h);
-    foreach ($list as &$t) {
-        if ($t['mode'] === 'NXDN' && ctype_digit($t['from']) && isset($want[(int) $t['from']])) $t['from'] = $want[(int) $t['from']];
-    }
-    unset($t);
-}

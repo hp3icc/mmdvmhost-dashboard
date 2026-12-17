@@ -55,7 +55,6 @@ Después ejecuta `sudo systemctl restart lighttpd`.
 | `DASH_INI` | `/opt/MMDVMHost/MMDVM.ini` | Configuración de MMDVMHost |
 | `DASH_LOGDIR` | `/var/log/mmdvmh` | Carpeta de logs |
 | `DASH_LOGPREFIX` | `MMDVMH` | Prefijo de los logs (`FileRoot`) |
-| `DASH_NXDN_CSV` | `/opt/data-files/NXDN.csv` | Listado `id,indicativo` para mostrar indicativos en NXDN |
 | `DASH_MQTT_FILE` | `/tmp/mmdvm-mqtt.jsonl` | Archivo intermedio de MQTT |
 | `MQTT_HOST` / `MQTT_PORT` | `127.0.0.1` / `1883` | Broker |
 | `MQTT_TOPIC` | `mmdvm/json` | Tema (`Name` de `[MQTT]` seguido de `/json`) |
