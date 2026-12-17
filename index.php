@@ -55,8 +55,8 @@ footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4p
 <div id="air" aria-live="polite"></div>
 <div class="row"><div><small>Firmware MMDVM</small><b id="fw"></b></div></div>
 </div></div>
-<section style="--c:#c2571a"><h2 data-t="rfT">Actividad por RF (local)</h2><div class="scroll"><table id="rf"></table></div></section>
 <section style="--c:#0e8a9c"><h2 data-t="heardT">Últimas estaciones escuchadas</h2><div class="scroll"><table id="heard"></table></div></section>
+<section style="--c:#c2571a"><h2 data-t="rfT">Actividad por RF (local)</h2><div class="scroll"><table id="rf"></table></div></section>
 <footer>
 <p><a href="https://github.com/hp3icc/mmdvmhost-dashboard" target="_blank" rel="noopener noreferrer">MMDVMHost Dashboard</a> · Version: <?= DASH_VERSION ?> by HP3ICC</p>
 <?php if (is_file(__DIR__ . '/release.php')): include __DIR__ . '/release.php'; ?>
