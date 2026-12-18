@@ -1,4 +1,4 @@
-<?php const DASH_VERSION = '1.2.1'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.3.1'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -63,7 +63,7 @@ footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4p
 <section style="--c:#0e8a9c"><h2 data-t="heardT">Últimas estaciones escuchadas</h2><div class="scroll"><table id="heard"></table></div></section>
 <section style="--c:#c2571a"><h2 data-t="rfT">Actividad por RF (local)</h2><div class="scroll"><table id="rf"></table></div></section>
 <footer>
-<p><a href="https://github.com/hp3icc/mmdvmhost-dashboard" target="_blank" rel="noopener noreferrer">MMDVMHost Dashboard</a> · Version: <?= DASH_VERSION ?> by HP3ICC</p>
+<p><a href="https://github.com/hp3icc/mmdvmhost-dashboard" target="_blank" rel="noopener noreferrer">MMDVMHost Dashboard</a> · Version: <?= DASH_VERSION ?> by HP3ICC · <span id="via"></span></p>
 <?php if (is_file(__DIR__ . '/release.php')): include __DIR__ . '/release.php'; ?>
 <p><a title="Script Project by HP3ICC © 2018-<?php echo date('Y'); ?>" href="https://gitlab.com/hp3icc/doker/" target="_blank" rel="noopener noreferrer">Script project: MMDVMHost Docker</a> Rev: <?= htmlspecialchars($release ?? '') ?></p>
 <?php endif; ?>
@@ -93,9 +93,9 @@ function dots(text, target) {
   target.innerHTML = out;
 }
 const T = {
-  es: {state:'Estado', modesT:'Modos', rfT:'Actividad por RF (local)', heardT:'Últimas estaciones escuchadas', wait:'En espera', ready:'Listo', rxing:'Recibiendo', txing:'Transmitiendo', nofw:'sin datos todavía', loading:'Cargando…', error:'Sin respuesta de api.php, reintentando', onair:'en el aire', empty:'Aún no hay actividad registrada.', on:'Activo', off:'Apagado', net:'RED', button:'English',
+  es: {state:'Estado', modesT:'Modos', rfT:'Actividad por RF (local)', heardT:'Últimas estaciones escuchadas', wait:'En espera', ready:'Listo', rxing:'Recibiendo', txing:'Transmitiendo', nofw:'sin datos todavía', loading:'Cargando…', error:'Sin respuesta de api.php, reintentando', onair:'en el aire', empty:'Aún no hay actividad registrada.', on:'Activo', off:'Apagado', net:'RED', button:'English', viaLive:'En vivo', noNames:'En vivo, sin listado de nombres DMR', viaPhp:'Sin recolector: consulta cada 5 s',
     cols:['Hora','Modo','Indicativo','Nombre','Destino','Origen','Duración','Pérdida','BER','RSSI']},
-  en: {state:'Status', modesT:'Modes', rfT:'Local RF activity', heardT:'Last heard', wait:'Standing by', ready:'Ready', rxing:'Receiving', txing:'Transmitting', nofw:'no data yet', loading:'Loading…', error:'No reply from api.php, retrying', onair:'on air', empty:'No activity recorded yet.', on:'Enabled', off:'Disabled', net:'NET', button:'Español',
+  en: {state:'Status', modesT:'Modes', rfT:'Local RF activity', heardT:'Last heard', wait:'Standing by', ready:'Ready', rxing:'Receiving', txing:'Transmitting', nofw:'no data yet', loading:'Loading…', error:'No reply from api.php, retrying', onair:'on air', empty:'No activity recorded yet.', on:'Enabled', off:'Disabled', net:'NET', button:'Español', viaLive:'Live', noNames:'Live, DMR name list not loaded', viaPhp:'No collector: polling every 5 s',
     cols:['Time','Mode','Callsign','Name','Target','Source','Duration','Loss','BER','RSSI']}
 };
 let lang = '<?= $lang ?>', last = null, lastTxt = '';
@@ -189,40 +189,48 @@ function render(d) {
     const seen = new Set();
     table('heard', d.heard.filter(r => !seen.has(r.from) && seen.add(r.from)).slice(0, 30));
 }
-// Consulta inmediata al recibir aviso del recolector; sin él, consulta cada 0,5 s
-let busy = false, again = false, liveOK = false;
-async function pull() {
-  if (busy) { again = true; return; }
+// El recolector envía el estado completo y no se usa PHP. Solo si no responde se consulta api.php cada 5 s
+let live = null, timer = 0, guard, busy = false;
+function via(k) { $('via').dataset.t = k; $('via').textContent = t(k); }
+function show(txt) {
+  if (txt === lastTxt) return;
+  last = JSON.parse(txt); lastTxt = txt;
+  if (!document.hidden) render(last);
+}
+async function poll() {
+  clearTimeout(timer); timer = 0;
+  if (live) return;
+  timer = setTimeout(poll, 5000);
+  if (busy || document.hidden) return;
   busy = true;
   try {
     const txt = await (await fetch('api.php', {cache: 'no-store'})).text();
-    if (txt !== lastTxt) { last = JSON.parse(txt); render(last); lastTxt = txt; }
+    if (!live) { show(txt); via('viaPhp'); }
   } catch (e) {
     lastTxt = '';
-    $('status').textContent = t('error');
+    if (!live) $('status').textContent = t('error');
   }
   busy = false;
-  if (again) { again = false; pull(); }
-}
-function poll() {
-  pull();
-  setTimeout(poll, liveOK ? 5000 : (document.hidden ? 5000 : 500));
 }
 function connectLive() {
-  if (!window.EventSource) return;
+  if (!window.EventSource) return poll();
   const es = new EventSource('live/stream');
-  es.onopen = () => { liveOK = true; };
-  es.addEventListener('change', pull);
-  es.onerror = () => { liveOK = false; es.close(); setTimeout(connectLive, 10000); };
+  const fail = () => { es.close(); clearTimeout(guard); live = null; setTimeout(connectLive, 5000); if (!timer) poll(); };
+  // El recolector da señal cada 15 s; si falta, la conexión murió sin avisar
+  const alive = () => { clearTimeout(guard); guard = setTimeout(fail, 40000); };
+  alive();
+  es.addEventListener('ka', alive);
+  es.addEventListener('state', e => { alive(); live = es; clearTimeout(timer); timer = 0; show(e.data); via(last.names && !last.names.dmr ? 'noNames' : 'viaLive'); });
+  es.onerror = fail;
 }
 $('lang').onclick = () => {
   lang = lang === 'es' ? 'en' : 'es';
   try { localStorage.setItem('dashLang', lang); } catch (e) {}
   translate();
 };
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (last) render(last); if (!live) poll(); });
 translate();
 connectLive();
-poll();
 </script>
 </body>
 </html>

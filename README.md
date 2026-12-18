@@ -56,9 +56,16 @@ Después ejecuta `sudo systemctl restart lighttpd`.
 | `DASH_LOGDIR` | `/var/log/mmdvmh` | Carpeta de logs |
 | `DASH_LOGPREFIX` | `MMDVMH` | Prefijo de los logs (`FileRoot`) |
 | `DASH_MQTT_FILE` | `/tmp/mmdvm-mqtt.jsonl` | Archivo intermedio de MQTT |
+| `DASH_DATADIR` | `/opt/data-files` | Carpeta de los listados `DMRIds.dat` y `NXDN.csv` (para mostrar nombres) |
+| `DASH_DMR_FILE` / `DASH_NXDN_CSV` | vacío | Ruta completa de cada listado, si tienen otro nombre o carpeta |
+| `DASH_NAMES_HOURS` | `24` | Horas mínimas entre lecturas completas de los listados |
 | `MQTT_HOST` / `MQTT_PORT` | `127.0.0.1` / `1883` | Broker |
 | `MQTT_TOPIC` | `mmdvm/json` | Tema (`Name` de `[MQTT]` seguido de `/json`) |
 | `MQTT_USER` / `MQTT_PASS` | vacío | Solo si el broker pide autenticación |
+
+NXDN usa su propio listado; los demás modos usan el de DMR ID. Si no están en `DASH_DATADIR`, se usan los que indican `[DMR Id Lookup]` y `[NXDN Id Lookup]` en `MMDVM.ini`. El recolector escribe en su registro qué listado cargó o dónde lo buscó.
+
+Los listados se leen completos una sola vez y se releen solo si cambiaron y pasaron `DASH_NAMES_HOURS` horas. Para aplicar un listado nuevo de inmediato, reinicia el recolector; sin recolector, borra los archivos `mmdvm-names-*` de la carpeta temporal.
 
 Los logs de MMDVMHost se interpretan como UTC; la página muestra la hora local del navegador.
 
@@ -88,8 +95,8 @@ WantedBy=multi-user.target
 4. Activa el servicio: `sudo systemctl enable --now mmdvm-dashboard-mqtt`
 5. En `sudo systemctl edit lighttpd`, añade bajo `[Service]` las líneas `Environment=DASH_SOURCE=mqtt` y `Environment=DASH_MQTT_FILE=/run/mmdvm-dashboard/mqtt.jsonl`, y reinicia lighttpd.
 
-## Actualización en vivo (opcional)
-Sin este paso, la página consulta el servidor cada 0,5 segundos. Con el recolector, el navegador recibe un aviso en cuanto MMDVMHost escribe en el log, y la actividad se ve casi al instante. Si el recolector no está disponible, el dashboard sigue funcionando por consulta.
+## Actualización en vivo (recomendado)
+El recolector es un proceso permanente que lee solo las líneas nuevas del log y envía los datos ya listos al navegador. PHP se usa únicamente al abrir la página, así que el consumo es mínimo y la actividad se ve casi al instante. Si no está disponible, la página consulta `api.php` cada 5 segundos. El pie de la página indica cuál de los dos modos está en uso.
 
 1. Copia la configuración de lighttpd y actívala:
 ```bash
@@ -105,6 +112,7 @@ After=network.target
 
 [Service]
 User=www-data
+Environment=DASH_INI=/etc/MMDVM.ini
 Environment=DASH_LOGDIR=/var/log/mmdvm
 Environment=DASH_LOGPREFIX=MMDVM
 ExecStart=/usr/bin/python3 /var/www/dashboard/live-collector.py
@@ -115,7 +123,7 @@ WantedBy=multi-user.target
 ```
 3. Actívalo: `sudo systemctl enable --now mmdvm-dashboard-live`
 
-El recolector usa las mismas variables `DASH_*` que el dashboard (`DASH_SOURCE`, `DASH_LOGDIR`, `DASH_LOGPREFIX`, `DASH_MQTT_FILE`) y escucha solo en `127.0.0.1:8765`; lighttpd lo publica en `/live/`. Se puede cambiar el puerto con `DASH_LIVE_PORT`, y en tal caso hay que editar también `live.conf`.
+El recolector necesita las mismas variables `DASH_*` que el dashboard, definidas en su propio servicio, y permiso de lectura sobre `MMDVM.ini`, los logs y los listados. Escucha solo en `127.0.0.1:8765`; lighttpd lo publica en `/live/`. Se puede cambiar el puerto con `DASH_LIVE_PORT`, y en tal caso hay que editar también `live.conf`. Para comprobar los datos que envía, abre `/live/state`.
 
 ## Seguridad
 El dashboard es de solo lectura, no tiene inicio de sesión y muestra indicativos y frecuencias. No publica las contraseñas de `MMDVM.ini`. Protégelo si lo expones a Internet.

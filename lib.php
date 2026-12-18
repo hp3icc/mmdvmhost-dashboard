@@ -2,14 +2,19 @@
 // Compatible con PHP 7.4 y 8.x
 function cfg($k, $d) { $v = getenv($k); return ($v === false || $v === '') ? $d : $v; }
 
-function tail_lines($file, $max = 524288) {
+// Devuelve solo las líneas completas añadidas desde $offset (que avanza); como máximo, las últimas $max bytes
+function new_lines($file, &$offset, $max = 524288) {
     $h = @fopen($file, 'rb');
     if (!$h) return [];
     $size = fstat($h)['size'];
-    if ($size > $max) { fseek($h, -$max, SEEK_END); fgets($h); }
+    if ($size - $offset > $max) { $offset = $size - $max; fseek($h, $offset); $offset += strlen((string) fgets($h)); }
+    fseek($h, $offset);
     $data = (string) stream_get_contents($h);
     fclose($h);
-    return preg_split('/\R/', $data, -1, PREG_SPLIT_NO_EMPTY);
+    $end = strrpos($data, "\n");
+    if ($end === false) return [];
+    $offset += $end + 1;
+    return preg_split('/\R/', substr($data, 0, $end), -1, PREG_SPLIT_NO_EMPTY);
 }
 
 // Un "start" abre una transmisión; un "end" cierra la del mismo modo y slot
@@ -25,8 +30,8 @@ function push_event(array &$list, array &$open, $key, $end, array $d) {
     }
 }
 
-function parse_log(array &$list, array &$open, &$mode) {
-    foreach (array_slice(log_files(), -2) as $f) foreach (tail_lines($f) as $line) {
+function parse_log(array $lines, array &$list, array &$open, &$mode) {
+    foreach ($lines as $line) {
         if (!preg_match('/^\w: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.\d+ (.*)$/', $line, $m)) continue;
         list(, $ts, $msg) = $m;
         if (preg_match('/^Mode set to (.+)$/', $msg, $x)) { $mode = trim($x[1]); continue; }
@@ -52,12 +57,13 @@ function pick(array $a, array $keys) {
 }
 
 // Líneas "epoch<TAB>json" guardadas por mqtt-collector.sh
-function parse_mqtt(array &$list, array &$open, &$mode) {
+function parse_mqtt(array $lines, array &$list, array &$open, &$mode, &$fw) {
     $names = ['DMR' => 'DMR', 'D-Star' => 'D-Star', 'DStar' => 'D-Star', 'YSF' => 'YSF', 'P25' => 'P25', 'NXDN' => 'NXDN', 'M17' => 'M17'];
-    foreach (tail_lines(cfg('DASH_MQTT_FILE', '/tmp/mmdvm-mqtt.jsonl')) as $line) {
+    foreach ($lines as $line) {
         $p = explode("\t", $line, 2);
         $j = isset($p[1]) ? json_decode($p[1], true) : null;
         if (!is_array($j)) continue;
+        if (isset($j['Modem']['description'])) $fw = $j['Modem']['description'];
         if (isset($j['MMDVM']['mode'])) $mode = $j['MMDVM']['mode'];
         foreach ($names as $key => $name) {
             if (!isset($j[$key]['action'])) continue;
@@ -89,8 +95,7 @@ function station_id(array $ini) {
     return strlen($id) === 7 && preg_match('/^\d\d$/', $dev) ? $id . $dev : $id;
 }
 
-// Solo se leen claves concretas: el .ini puede contener contraseñas
-function station() {
+function read_ini() {
     $ini = []; $s = '';
     foreach (@file(cfg('DASH_INI', '/opt/MMDVMHost/MMDVM.ini'), FILE_IGNORE_NEW_LINES) ?: [] as $l) {
         $l = trim($l);
@@ -100,6 +105,12 @@ function station() {
             $ini[$s][trim($k)] = trim($v, " \t\"");
         }
     }
+    return $ini;
+}
+
+// Solo se publican claves concretas: el .ini puede contener contraseñas
+function station() {
+    $ini = read_ini();
     $modes = [];
     foreach (['D-Star' => 'D-Star', 'DMR' => 'DMR', 'System Fusion' => 'YSF', 'P25' => 'P25', 'NXDN' => 'NXDN', 'M17' => 'M17'] as $sec => $n) {
         $modes[$n] = !empty($ini[$sec]['Enable']);
@@ -123,53 +134,87 @@ function log_files() {
     return $files;
 }
 
-function file_stamp(array $files) {
-    $s = '';
-    foreach ($files as $f) $s .= $f . '|' . @filemtime($f) . '|' . @filesize($f) . ';';
-    return $s;
+function read_json($file) {
+    $c = json_decode((string) @file_get_contents($file), true);
+    return is_array($c) ? $c : [];
 }
 
-// Analiza el log (o MQTT) solo cuando los archivos cambian; si no, responde desde la caché
+// Escritura atómica: quien lea a la vez ve el archivo anterior o el nuevo, nunca uno a medias
+function write_file($file, $data) {
+    $tmp = $file . '.' . getmypid();
+    if (@file_put_contents($tmp, $data) === strlen($data) && @rename($tmp, $file)) return true;
+    @unlink($tmp);
+    return false;
+}
+
+// Si nada cambió responde desde la caché; si el log (o MQTT) creció, procesa solo las líneas nuevas
 function parsed_events($source) {
-    $dir = cfg('DASH_DATADIR', '/opt/data-files');
     $files = $source === 'mqtt' ? [cfg('DASH_MQTT_FILE', '/tmp/mmdvm-mqtt.jsonl')] : array_slice(log_files(), -2);
-    $stamp = md5(file_stamp($files) . file_stamp(["$dir/DMRIds.dat", "$dir/DMRId.dat", cfg('DASH_NXDN_CSV', "$dir/NXDN.csv")]));
     $cache = sys_get_temp_dir() . "/mmdvm-events-$source.json";
-    $c = json_decode((string) @file_get_contents($cache), true);
-    if (isset($c['stamp']) && $c['stamp'] === $stamp) return [$c['list'], $c['mode']];
-    $list = []; $open = []; $mode = 'IDLE';
-    if ($source === 'mqtt') parse_mqtt($list, $open, $mode); else parse_log($list, $open, $mode);
-    $list = add_names(nxdn_callsigns(array_slice($list, -200)));
-    $tmp = $cache . '.' . getmypid();
-    if (@file_put_contents($tmp, json_encode(['stamp' => $stamp, 'list' => $list, 'mode' => $mode], JSON_INVALID_UTF8_SUBSTITUTE))) @rename($tmp, $cache);
-    return [$list, $mode];
+    $stamp = events_stamp($files);
+    $c = read_json($cache);
+    if (($c['stamp'] ?? '') === $stamp) return [$c['list'], $c['mode'], $c['fw']];
+
+    // Con varios navegadores abiertos trabaja uno solo; los demás esperan y usan su resultado
+    $lock = @fopen("$cache.lock", 'c');
+    if ($lock) {
+        flock($lock, LOCK_EX);
+        clearstatcache();
+        $stamp = events_stamp($files);
+        $c = read_json($cache);
+        if (($c['stamp'] ?? '') === $stamp) return [$c['list'], $c['mode'], $c['fw']];
+    }
+
+    $raw = []; $open = []; $mode = 'IDLE'; $fw = $c['fw'] ?? ''; $offset = 0;
+    $at = isset($c['raw'], $c['file']) ? array_search($c['file'], $files, true) : false;
+    if ($at !== false && @fileinode($c['file']) === $c['inode'] && @filesize($c['file']) >= $c['offset']) {
+        $raw = $c['raw']; $open = $c['open']; $mode = $c['mode']; $offset = $c['offset'];
+    } else {
+        $at = 0;  // primera vez, o el archivo fue reemplazado o recortado
+    }
+    $file = '';
+    foreach (array_slice($files, $at) as $i => $file) {
+        if ($i > 0) $offset = 0;
+        $lines = new_lines($file, $offset);
+        if ($source === 'mqtt') parse_mqtt($lines, $raw, $open, $mode, $fw); else parse_log($lines, $raw, $open, $mode);
+    }
+    $drop = max(0, count($raw) - 200);
+    if ($drop) {
+        $raw = array_slice($raw, $drop);
+        foreach ($open as $k => $i) { if ($i < $drop) unset($open[$k]); else $open[$k] = $i - $drop; }
+    }
+    $list = add_names(nxdn_callsigns($raw));
+    write_file($cache, json_encode(['stamp' => $stamp, 'list' => $list, 'mode' => $mode, 'fw' => $fw, 'raw' => $raw, 'open' => $open,
+        'file' => $file, 'inode' => @fileinode($file), 'offset' => $offset], JSON_INVALID_UTF8_SUBSTITUTE));
+    return [$list, $mode, $fw];
+}
+
+function events_stamp(array $files) {
+    $s = '';
+    foreach (array_merge($files, [index_file('dmr'), index_file('nxdn')]) as $f) {
+        $s .= $f . '|' . @fileinode($f) . '|' . @filemtime($f) . '|' . @filesize($f) . ';';
+    }
+    return md5($s);
 }
 
 // El firmware solo se anuncia al arrancar MMDVMHost: se lee solo lo nuevo del log y se guarda en caché
-function firmware($source) {
+function firmware() {
     $cache = sys_get_temp_dir() . '/mmdvm-firmware.json';
-    $c = json_decode((string) @file_get_contents($cache), true) ?: [];
+    $c = read_json($cache);
     $value = $c['value'] ?? '';
-    if ($source === 'mqtt') {
-        foreach (tail_lines(cfg('DASH_MQTT_FILE', '/tmp/mmdvm-mqtt.jsonl')) as $line) {
-            $p = explode("\t", $line, 2);
-            $j = isset($p[1]) ? json_decode($p[1], true) : null;
-            if (isset($j['Modem']['description'])) $value = $j['Modem']['description'];
-        }
-        return $value;
-    }
     $files = array_reverse(log_files());
     if (!$files) return $value;
-    $newest = $files[0];
-    $size = (int) @filesize($newest);
-    $from = (($c['file'] ?? '') === $newest && ($c['offset'] ?? 0) <= $size) ? (int) $c['offset'] : 0;
-    if ($from === $size && $value !== '') return $value;
-    $found = scan_firmware($newest, $from);
-    if ($found === null && $value === '') {
-        foreach (array_slice($files, 1) as $f) { $found = scan_firmware($f, 0); if ($found !== null) break; }
+    $size = (int) @filesize($files[0]);
+    $known = isset($c['size']) ? $c['file'] : '';
+    if ($known === $files[0] && $c['size'] === $size) return $value;
+    foreach ($files as $f) {
+        // Retrocede 300 bytes por si la última lectura terminó a mitad de una línea
+        $from = $f === $known && $c['size'] <= @filesize($f) ? max(0, $c['size'] - 300) : 0;
+        $found = scan_firmware($f, $from);
+        if ($found !== null) $value = $found;
+        if ($found !== null || $f === $known) break;
     }
-    if ($found !== null) $value = $found;
-    @file_put_contents($cache, json_encode(['file' => $newest, 'offset' => max(0, $size - 300), 'value' => $value]));
+    write_file($cache, json_encode(['file' => $files[0], 'size' => $size, 'value' => $value], JSON_INVALID_UTF8_SUBSTITUTE));
     return $value;
 }
 
@@ -185,82 +230,123 @@ function scan_firmware($file, $from) {
     return $found;
 }
 
-// NXDN: cambia el ID por el indicativo usando NXDN.csv; sin archivo o sin coincidencia deja el ID
-function nxdn_callsigns(array $list) {
-    $file = cfg('DASH_NXDN_CSV', '/opt/data-files/NXDN.csv');
-    $want = [];
-    foreach ($list as $t) {
-        if ($t['mode'] === 'NXDN' && preg_match('/^[0-9]+$/', (string) $t['from'])) $want[(int) $t['from']] = true;
+/* Índice de nombres. Los listados (DMRIds.dat, NXDN.csv) se leen completos una sola vez para crear un índice
+   en /tmp; después cada indicativo se busca leyendo unos pocos KB. Formato: md5 de los listados (32 bytes),
+   INDEX_SLOTS + 1 posiciones de 4 bytes y los grupos de líneas "clave<TAB>valor".
+   Claves: indicativo => nombre y, en NXDN, "#id" => indicativo. */
+const INDEX_SLOTS = 1024;  // potencia de 2
+const INDEX_HEAD = 32 + 4 * (INDEX_SLOTS + 1);
+
+function index_file($group) { return sys_get_temp_dir() . "/mmdvm-names-$group.idx"; }
+
+// Dónde buscar un listado: la variable, DASH_DATADIR, el File= de MMDVM.ini y la carpeta de MMDVM.ini
+function index_sources($group) {
+    $nxdn = $group === 'nxdn';
+    $names = $nxdn ? ['NXDN.csv'] : ['DMRIds.dat', 'DMRId.dat'];
+    $home = dirname(cfg('DASH_INI', '/opt/MMDVMHost/MMDVM.ini'));
+    $own = read_ini()[$nxdn ? 'NXDN Id Lookup' : 'DMR Id Lookup']['File'] ?? '';
+    $files = [cfg($nxdn ? 'DASH_NXDN_CSV' : 'DASH_DMR_FILE', '')];
+    foreach ($names as $n) $files[] = cfg('DASH_DATADIR', '/opt/data-files') . "/$n";
+    if ($own !== '') $files[] = $own[0] === '/' ? $own : "$home/$own";
+    foreach ($names as $n) $files[] = "$home/$n";
+    return array_values(array_filter(array_unique($files), function ($f) { return $f !== '' && is_file($f) && is_readable($f) && filesize($f) > 0; }));
+}
+
+// Crea el índice si falta; si existe, lo rehace solo cuando el listado cambió y pasaron DASH_NAMES_HOURS horas
+function refresh_indexes($missing_only) {
+    foreach (['dmr', 'nxdn'] as $group) {
+        $idx = index_file($group);
+        $size = (int) @filesize($idx);
+        if ($size > INDEX_HEAD) {
+            if ($missing_only || time() - filemtime($idx) < 3600 * (float) cfg('DASH_NAMES_HOURS', '24')) continue;
+        }
+        $files = index_sources($group);
+        if (!$files) continue;
+        $stamp = ''; $newest = 0;
+        foreach ($files as $f) { $stamp .= $f . '|' . filemtime($f) . '|' . filesize($f) . ';'; $newest = max($newest, filemtime($f)); }
+        $stamp = md5($stamp);
+        if ($size && @file_get_contents($idx, false, null, 0, 32) === $stamp) continue;
+        if (abs(time() - $newest) < 10) continue;  // puede estar descargándose todavía
+        // Como máximo un intento cada 10 minutos, aunque el índice no se pueda guardar (disco lleno, permisos)
+        if (is_file("$idx.lock") && time() - filemtime("$idx.lock") < 600) continue;
+        $lock = @fopen("$idx.lock", 'c');
+        if ($lock && flock($lock, LOCK_EX | LOCK_NB) && @touch("$idx.lock")) build_index($group, $files, $stamp, $idx, $size);
     }
-    if (!$want || !is_file($file) || !is_readable($file)) return $list;
-    $h = @fopen($file, 'rb');
-    if (!$h) return $list;
-    $calls = [];
-    while (($line = fgets($h, 4096)) !== false) {
-        if (!preg_match('/^(?:\xEF\xBB\xBF)?[\s"]*(\d+)"?[\s,;]+"?([A-Za-z0-9\/-]{3,10})(?![^\s",;])/', $line, $m)) continue;
-        if (isset($want[(int) $m[1]])) $calls[(int) $m[1]] = strtoupper($m[2]);
+}
+
+function build_index($group, array $files, $stamp, $idx, $size) {
+    foreach ($files as $f) {  // vale el primero que contenga nombres
+        $slots = array_fill(0, INDEX_SLOTS, ''); $found = false;
+        $h = @fopen($f, 'rb');
+        if (!$h) continue;
+        $csv = substr($f, -4) === '.csv';
+        while (($line = fgets($h, 4096)) !== false) {
+            if ($group === 'nxdn' && preg_match('/^(?:\xEF\xBB\xBF)?[\s"]*(\d+)"?[\s,;|]+"?([A-Za-z0-9\/-]{3,10})(?![^\s",;|])/', $line, $m)) {
+                $k = '#' . (int) $m[1];
+                $slots[crc32($k) & (INDEX_SLOTS - 1)] .= $k . "\t" . strtoupper($m[2]) . "\n";
+            }
+            // id, indicativo y nombre separados por tabulaciones, espacios, comas, punto y coma o barras
+            if (!preg_match('/^(?:\xEF\xBB\xBF)?[\s"]*\d+"?[\s,;|]+"?([A-Za-z0-9]{3,10})"?(?: *[,;|]|\s+)(.*)/', $line, $m)) continue;
+            $p = preg_split('/[,;|\t]/', $m[2]);
+            $name = trim(str_replace('"', '', $p[0] . ($csv ? ' ' . ($p[1] ?? '') : '')));
+            if ($name === '') continue;
+            $k = strtoupper($m[1]);
+            $slots[crc32($k) & (INDEX_SLOTS - 1)] .= $k . "\t" . $name . "\n";
+            $found = true;
+        }
+        fclose($h);
+        if ($found) break;
+    }
+    if (!isset($slots)) return;
+    $pos = INDEX_HEAD; $head = $stamp;
+    foreach ($slots as $b) { $head .= pack('V', $pos); $pos += strlen($b); }
+    if ($pos === INDEX_HEAD && $size > INDEX_HEAD) { @touch($idx); return; }  // listado dañado: conserva el índice anterior
+    write_file($idx, $head . pack('V', $pos) . implode('', $slots));
+}
+
+// Busca varias claves en el índice; devuelve solo las encontradas
+function index_lookup($group, array $keys) {
+    $h = $keys ? @fopen(index_file($group), 'rb') : false;
+    if (!$h) return [];
+    $out = [];
+    $pos = unpack('V*', substr((string) fread($h, INDEX_HEAD), 32));
+    foreach (count($pos) === INDEX_SLOTS + 1 ? $keys : [] as $k) {
+        $n = (crc32($k) & (INDEX_SLOTS - 1)) + 1;  // unpack numera desde 1
+        if ($pos[$n + 1] <= $pos[$n]) continue;
+        fseek($h, $pos[$n]);
+        $b = "\n" . stream_get_contents($h, $pos[$n + 1] - $pos[$n]);
+        $i = strpos($b, "\n$k\t");
+        if ($i === false) continue;
+        $i += strlen($k) + 2;
+        $out[$k] = substr($b, $i, strpos($b, "\n", $i) - $i);
     }
     fclose($h);
+    return $out;
+}
+
+// NXDN: cambia el ID por el indicativo según NXDN.csv; sin coincidencia deja el ID
+function nxdn_callsigns(array $list) {
+    $ids = [];
     foreach ($list as $i => $t) {
-        if ($t['mode'] === 'NXDN' && preg_match('/^[0-9]+$/', (string) $t['from']) && isset($calls[(int) $t['from']])) {
-            $list[$i]['from'] = $calls[(int) $t['from']];
-        }
+        if ($t['mode'] === 'NXDN' && preg_match('/^[0-9]+$/', (string) $t['from'])) $ids[$i] = '#' . (int) $t['from'];
     }
+    $calls = index_lookup('nxdn', array_unique($ids));
+    foreach ($ids as $i => $k) if (isset($calls[$k])) $list[$i]['from'] = $calls[$k];
     return $list;
 }
 
-// Indicativo => nombre según los listados (id, indicativo, nombre, apellido), con caché en /tmp
-function lookup_names($group, array $files, array $calls) {
-    $files = array_values(array_filter($files, 'is_readable'));
-    if (!$files) return [];
-    $stamp = implode(',', array_map(function ($f) { return $f . filemtime($f) . filesize($f); }, $files));
-    $cache = sys_get_temp_dir() . "/mmdvm-names-$group.json";
-    $c = json_decode((string) @file_get_contents($cache), true);
-    if (!isset($c['stamp']) || $c['stamp'] !== $stamp) $c = ['stamp' => $stamp, 'names' => []];
-    $want = array_diff_key($calls, $c['names']);
-    if (!$want) return $c['names'];
-    $found = [];
-    foreach ($files as $f) {
-        $h = @fopen($f, 'rb');
-        if (!$h) continue;
-        while (($line = fgets($h, 4096)) !== false) {
-            if (!preg_match('/^[\s"]*\d+"?[\s,;]+"?([A-Za-z0-9]{3,10})/', $line, $m)) continue;
-            $call = strtoupper($m[1]);
-            if (!isset($want[$call]) || isset($found[$call])) continue;
-            if (preg_match('/[,;\t]/', $line)) {
-                $p = preg_split('/[,;\t]/', rtrim($line));
-                $name = ($p[2] ?? '') . (substr($f, -4) === '.csv' ? ' ' . ($p[3] ?? '') : '');
-            } else {
-                $name = preg_split('/\s+/', trim($line), 3)[2] ?? '';
-            }
-            $name = trim($name, " \"\r\n");
-            if ($name !== '') $found[$call] = $name;
-        }
-        fclose($h);
-    }
-    foreach ($want as $call => $x) $c['names'][$call] = $found[$call] ?? '';
-    @file_put_contents($cache, json_encode($c, JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
-    return $c['names'];
-}
-
 function add_names(array $list) {
-    $calls = [];
+    $base = [];
     foreach ($list as $i => $t) {
-        $base = strtoupper((string) (preg_split('/[\s\/-]/', trim($t['from']))[0] ?? ''));
-        if (preg_match('/^[A-Z0-9]{1,3}[0-9][A-Z]{1,4}$/', $base)) { $calls[$base] = true; $list[$i]['base'] = $base; }
+        $b = strtoupper((string) (preg_split('/[\s\/-]/', trim($t['from']))[0] ?? ''));
+        if (preg_match('/^[A-Z0-9]{1,3}[0-9][A-Z]{1,4}$/', $b)) $base[$i] = $b;
     }
-    if (!$calls) return $list;
-    $dir = cfg('DASH_DATADIR', '/opt/data-files');
-    $dmr = lookup_names('dmr', ["$dir/DMRIds.dat", "$dir/DMRId.dat"], $calls);
-    $nxdn = lookup_names('nxdn', [cfg('DASH_NXDN_CSV', "$dir/NXDN.csv")], $calls);
-    foreach ($list as $i => $t) {
-        if (!isset($t['base'])) continue;
-        $b = $t['base'];
-        $a = $t['mode'] === 'NXDN' ? $nxdn : $dmr;
-        $z = $t['mode'] === 'NXDN' ? $dmr : $nxdn;
-        $name = !empty($a[$b]) ? $a[$b] : ($z[$b] ?? '');
+    $calls = array_unique($base);
+    $dmr = index_lookup('dmr', $calls);
+    $nxdn = index_lookup('nxdn', $calls);
+    foreach ($base as $i => $b) {
+        $name = $list[$i]['mode'] === 'NXDN' ? ($nxdn[$b] ?? $dmr[$b] ?? '') : ($dmr[$b] ?? '');
         if ($name !== '') $list[$i]['name'] = $name;
-        unset($list[$i]['base']);
     }
     return $list;
 }
