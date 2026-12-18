@@ -1,4 +1,4 @@
-<?php const DASH_VERSION = '1.1.0'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.2.0'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -186,7 +186,11 @@ function render(d) {
     const seen = new Set();
     table('heard', d.heard.filter(r => !seen.has(r.from) && seen.add(r.from)).slice(0, 30));
 }
-async function refresh() {
+// Consulta inmediata al recibir aviso del recolector; sin él, consulta cada 0,5 s
+let busy = false, again = false, liveOK = false;
+async function pull() {
+  if (busy) { again = true; return; }
+  busy = true;
   try {
     const txt = await (await fetch('api.php', {cache: 'no-store'})).text();
     if (txt !== lastTxt) { last = JSON.parse(txt); render(last); lastTxt = txt; }
@@ -194,7 +198,19 @@ async function refresh() {
     lastTxt = '';
     $('status').textContent = t('error');
   }
-  setTimeout(refresh, document.hidden ? 5000 : 500);
+  busy = false;
+  if (again) { again = false; pull(); }
+}
+function poll() {
+  pull();
+  setTimeout(poll, liveOK ? 5000 : (document.hidden ? 5000 : 500));
+}
+function connectLive() {
+  if (!window.EventSource) return;
+  const es = new EventSource('live/stream');
+  es.onopen = () => { liveOK = true; };
+  es.addEventListener('change', pull);
+  es.onerror = () => { liveOK = false; es.close(); setTimeout(connectLive, 10000); };
 }
 $('lang').onclick = () => {
   lang = lang === 'es' ? 'en' : 'es';
@@ -202,7 +218,8 @@ $('lang').onclick = () => {
   translate();
 };
 translate();
-refresh();
+connectLive();
+poll();
 </script>
 </body>
 </html>

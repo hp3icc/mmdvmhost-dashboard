@@ -88,6 +88,35 @@ WantedBy=multi-user.target
 4. Activa el servicio: `sudo systemctl enable --now mmdvm-dashboard-mqtt`
 5. En `sudo systemctl edit lighttpd`, añade bajo `[Service]` las líneas `Environment=DASH_SOURCE=mqtt` y `Environment=DASH_MQTT_FILE=/run/mmdvm-dashboard/mqtt.jsonl`, y reinicia lighttpd.
 
+## Actualización en vivo (opcional)
+Sin este paso, la página consulta el servidor cada 0,5 segundos. Con el recolector, el navegador recibe un aviso en cuanto MMDVMHost escribe en el log, y la actividad se ve casi al instante. Si el recolector no está disponible, el dashboard sigue funcionando por consulta.
+
+1. Copia la configuración de lighttpd y actívala:
+```bash
+sudo cp /var/www/dashboard/live.conf /etc/lighttpd/conf-available/99-mmdvm-live.conf
+sudo lighty-enable-mod mmdvm-live
+sudo systemctl restart lighttpd
+```
+2. Crea `/etc/systemd/system/mmdvm-dashboard-live.service`:
+```ini
+[Unit]
+Description=Recolector en vivo del dashboard MMDVMHost
+After=network.target
+
+[Service]
+User=www-data
+Environment=DASH_LOGDIR=/var/log/mmdvm
+Environment=DASH_LOGPREFIX=MMDVM
+ExecStart=/usr/bin/python3 /var/www/dashboard/live-collector.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+3. Actívalo: `sudo systemctl enable --now mmdvm-dashboard-live`
+
+El recolector usa las mismas variables `DASH_*` que el dashboard (`DASH_SOURCE`, `DASH_LOGDIR`, `DASH_LOGPREFIX`, `DASH_MQTT_FILE`) y escucha solo en `127.0.0.1:8765`; lighttpd lo publica en `/live/`. Se puede cambiar el puerto con `DASH_LIVE_PORT`, y en tal caso hay que editar también `live.conf`.
+
 ## Seguridad
 El dashboard es de solo lectura, no tiene inicio de sesión y muestra indicativos y frecuencias. No publica las contraseñas de `MMDVM.ini`. Protégelo si lo expones a Internet.
 
