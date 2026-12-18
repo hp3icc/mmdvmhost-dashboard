@@ -178,26 +178,33 @@ def resolve(r):
 
 
 # ---------- Transmisiones ----------
+def expired(r, now):
+    """Sin mensaje de cierre: los datos (GPS, SMS) caducan a los 15 s del último aviso; la voz, a los 200 s."""
+    return now - r['last'] > 15 if r.get('data') else now - r['time'] > 200
+
+
 class State:
     def __init__(self):
         self.list, self.open, self.mode, self.fw = [], {}, 'IDLE', ''
         self.file, self.inode, self.offset = '', 0, 0
+
+    def close(self, key):
+        self.open.pop(key)['active'] = False
 
     def push(self, key, end, d):
         """Un "start" abre una transmisión; un "end" cierra la del mismo modo y slot."""
         d = {k: v for k, v in d.items() if v is not None and v != ''}
         r = self.open.get(key)
         # Un inicio de otra estación, o muy posterior, indica que la anterior quedó sin cierre (p. ej. un reinicio)
-        if r is not None and not end and 'from' in d and (d['from'] != r['from'] or d['time'] - r['time'] > 200):
-            r['active'] = False
-            del self.open[key]
+        if r is not None and not end and 'from' in d and (d['from'] != r['from'] or d.get('data') != r.get('data') or expired(r, d['time'])):
+            self.close(key)
             r = None
+        d['last'] = d['time']
         if r is not None:
-            d.pop('time', None)
+            del d['time']
             r.update(d)
             if end:
-                r['active'] = False
-                del self.open[key]
+                self.close(key)
         elif not end and 'from' in d:
             d['active'] = True
             self.list.append(d)
@@ -210,7 +217,8 @@ class State:
 
 LINE = re.compile(r'^\w: (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\.\d+ (.*)$')
 MODE = re.compile(r'^(DMR Slot (\d)|D-Star|YSF|P25|NXDN|M17), (.*)$')
-END = re.compile(r'end of|transmission lost|watchdog has expired')
+END = re.compile(r'end of|ended (?:RF|network) |transmission lost|watchdog has expired')
+DATA = re.compile(r'data header|ended (?:RF|network) data|data transmission lost|CSBK')
 ROUTE = re.compile(r'(RF|network) .*?from (.+?) to (.+?)(?:,| via |$)')
 FW = re.compile(r'MMDVM protocol version: \d+, description: (.+)')
 # RSSI viene como mínimo/máximo/promedio: se usa el promedio
@@ -227,6 +235,9 @@ def parse_log(st, line):
     msg = m.group(7)
     if msg.startswith('Mode set to '):
         st.mode = msg[12:].strip()
+        if st.mode.lower() == 'idle':  # en reposo no hay nada en el aire: cierra lo que quedó abierto
+            for key in list(st.open):
+                st.close(key)
         return
     x = MODE.match(msg)
     if not x:
@@ -245,7 +256,16 @@ def parse_log(st, line):
         y = rx.search(text)
         if y:
             d[k] = conv(y.group(1))
-    st.push(name + slot, bool(END.search(text)), d)
+    key = name + slot
+    if DATA.search(text):
+        d['data'] = True
+    if 'CSBK' in text and 'Preamble' not in text:  # señal suelta (alerta, radio check): no tiene mensaje de cierre
+        if key not in st.open:
+            st.push(key, False, d)
+            if key in st.open:
+                st.close(key)
+        return
+    st.push(key, bool(END.search(text)), d)
 
 
 def pick(a, *keys):
@@ -380,8 +400,8 @@ def snapshot(st, info):
     now, rows, rf, seen = time.time(), [], 0, set()
     for r in reversed(st.list):
         r = resolve(r)
-        if r['active'] and now - r['time'] > 200:
-            r['active'] = False
+        r['active'] = r['active'] and not expired(r, now)
+        del r['last']
         show = r['active']
         if r.get('src') == 'RF' and rf < 10:
             rf, show = rf + 1, True

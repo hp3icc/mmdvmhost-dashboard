@@ -1,4 +1,4 @@
-<?php const DASH_VERSION = '1.3.2'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.3.4'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -116,6 +116,7 @@ function station(cs) {
   a.href = 'https://www.qrz.com/db/' + base; a.target = '_blank'; a.rel = 'noopener';
   td.append(a); return td;
 }
+const target = r => (r.data ? 'DATA ' : '') + (r.to || '');
 const val = (v, unit = '') => v === undefined ? '' : v + unit;
 function table(id, rows) {
   const head = el('tr');
@@ -124,7 +125,7 @@ function table(id, rows) {
     const tr = el('tr');
     tr.append(el('td', new Date(r.time * 1000).toLocaleTimeString(lang)),
       el('td', r.mode + (r.slot ? ' TS' + r.slot : '')), station(r.from), el('td', val(r.name)),
-      el('td', val(r.to)), el('td', origin(r.src)),
+      el('td', target(r)), el('td', origin(r.src)),
       el('td', r.active ? t('onair') : val(r.secs, ' s')),
       el('td', val(r.loss, '%')), el('td', val(r.ber, '%')), el('td', val(r.rssi, ' dBm')));
     return tr;
@@ -183,7 +184,7 @@ function render(d) {
     leds(s, live);
     $('status').textContent = live.length ? (live[0].src === 'RF' ? t('rxing') : t('txing')) + ' ' + live[0].mode : t('ready');
     $('air').textContent = live.length
-      ? live.map(r => `${r.from}${r.name ? ' · ' + r.name : ''} → ${r.to || ''} (${r.mode}${r.slot ? ' TS' + r.slot : ''}, ${origin(r.src)})`).join(' | ')
+      ? live.map(r => `${r.from}${r.name ? ' · ' + r.name : ''} → ${target(r)} (${r.mode}${r.slot ? ' TS' + r.slot : ''}, ${origin(r.src)})`).join(' | ')
       : t('wait');
     table('rf', d.heard.filter(r => r.src === 'RF').slice(0, 10));
     const seen = new Set();

@@ -18,12 +18,18 @@ function new_lines($file, &$offset, $max = 524288) {
 }
 
 // Un "start" abre una transmisión; un "end" cierra la del mismo modo y slot
+// Sin mensaje de cierre: los datos (GPS, SMS) caducan a los 15 s del último aviso; la voz, a los 200 s
+function expired(array $r, $now) {
+    return empty($r['data']) ? $now - $r['time'] > 200 : $now - $r['last'] > 15;
+}
+
 function push_event(array &$list, array &$open, $key, $end, array $d) {
     $d = array_filter($d, function ($v) { return $v !== null && $v !== ''; });
+    $d['last'] = $d['time'];
     // Un inicio de otra estación, o muy posterior, indica que la anterior quedó sin cierre (p. ej. un reinicio)
     if (isset($open[$key]) && !$end && isset($d['from'])) {
         $o = $list[$open[$key]];
-        if ($d['from'] !== $o['from'] || $d['time'] - $o['time'] > 200) { $list[$open[$key]]['active'] = false; unset($open[$key]); }
+        if ($d['from'] !== $o['from'] || empty($d['data']) !== empty($o['data']) || expired($o, $d['time'])) { $list[$open[$key]]['active'] = false; unset($open[$key]); }
     }
     if (isset($open[$key])) {
         $i = $open[$key];
@@ -40,11 +46,18 @@ function parse_log(array $lines, array &$list, array &$open, &$mode) {
         if (strncmp($line, 'D:', 2) === 0) continue;  // depuración: no aporta nada a la página
         if (!preg_match('/^\w: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.\d+ (.*)$/', $line, $m)) continue;
         list(, $ts, $msg) = $m;
-        if (preg_match('/^Mode set to (.+)$/', $msg, $x)) { $mode = trim($x[1]); continue; }
+        if (preg_match('/^Mode set to (.+)$/', $msg, $x)) {
+            $mode = trim($x[1]);
+            if (strtolower($mode) === 'idle') {  // en reposo no hay nada en el aire: cierra lo que quedó abierto
+                foreach ($open as $i) $list[$i]['active'] = false;
+                $open = [];
+            }
+            continue;
+        }
         if (!preg_match('/^(DMR Slot (\d)|D-Star|YSF|P25|NXDN|M17), (.*)$/', $msg, $x)) continue;
         $name = $x[2] !== '' ? 'DMR' : $x[1];
         $text = $x[3];
-        $end = (bool) preg_match('/end of|transmission lost|watchdog has expired/', $text);
+        $end = (bool) preg_match('/end of|ended (?:RF|network) |transmission lost|watchdog has expired/', $text);
         $d = ['time' => strtotime("$ts UTC"), 'mode' => $name, 'slot' => $x[2]];
         if (preg_match('/(RF|network) .*?from (.+?) to (.+?)(?:,| via |$)/', $text, $y)) {
             $d += ['src' => $y[1] === 'RF' ? 'RF' : 'RED', 'from' => trim($y[2]), 'to' => trim($y[3])];
@@ -53,7 +66,16 @@ function parse_log(array $lines, array &$list, array &$open, &$mode) {
         if (preg_match('/BER: ([\d.]+)%/', $text, $y)) $d['ber'] = (float) $y[1];
         if (preg_match('/([\d.]+)% packet loss/', $text, $y)) $d['loss'] = (float) $y[1];
         if (preg_match('~RSSI: -?\d+/-?\d+/(-\d+)~', $text, $y)) $d['rssi'] = (int) $y[1];
-        push_event($list, $open, $name . $x[2], $end, $d);
+        $key = $name . $x[2];
+        if (preg_match('/data header|ended (?:RF|network) data|data transmission lost|CSBK/', $text)) $d['data'] = true;
+        if (strpos($text, 'CSBK') !== false && strpos($text, 'Preamble') === false) {  // señal suelta: no tiene mensaje de cierre
+            if (!isset($open[$key])) {
+                push_event($list, $open, $key, false, $d);
+                if (isset($open[$key])) { $list[$open[$key]]['active'] = false; unset($open[$key]); }
+            }
+            continue;
+        }
+        push_event($list, $open, $key, $end, $d);
     }
 }
 
@@ -157,7 +179,7 @@ function write_file($file, $data) {
 // Si nada cambió responde desde la caché; si el log (o MQTT) creció, procesa solo las líneas nuevas
 function parsed_events($source) {
     $files = $source === 'mqtt' ? [cfg('DASH_MQTT_FILE', '/tmp/mmdvm-mqtt.jsonl')] : array_slice(log_files(), -2);
-    $cache = sys_get_temp_dir() . "/mmdvm-events-$source.json";
+    $cache = sys_get_temp_dir() . "/mmdvm-events2-$source.json";
     $stamp = events_stamp($files);
     $c = read_json($cache);
     if (($c['stamp'] ?? '') === $stamp) return [$c['list'], $c['mode'], $c['fw']];
