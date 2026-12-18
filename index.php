@@ -1,4 +1,4 @@
-<?php const DASH_VERSION = '1.0.8'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.1.0'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -22,14 +22,16 @@ main{max-width:1150px;margin:auto;padding:18px 12px}
 .led{display:inline-block;border:1px solid #1d261655;border-radius:4px;padding:2px 12px;margin-left:6px;font-weight:700;opacity:.3}
 .led.on{opacity:1;background:var(--lcdink);color:var(--lcd)}
 #air{display:block;border:0;border-radius:5px;padding:10px 14px;margin:4px 0;font-size:1.25rem;font-weight:700;background:#1d261618}
-#rx.on{background:#15803d;border-color:#15803d;color:#fff}
-#tx.on{background:#c81e1e;border-color:#c81e1e;color:#fff}
+.led.rx.on{background:#15803d;border-color:#15803d;color:#fff}
+.led.tx.on{background:#c81e1e;border-color:#c81e1e;color:#fff}
+.mtag{display:inline-block;margin-right:8px;font-size:.8rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.8}
 .chip.rx{background:#15803d;color:#fff;opacity:1}
 .chip.tx{background:#c81e1e;color:#fff;opacity:1}
 #lang{font:inherit;font-weight:700;cursor:pointer;margin-left:14px;padding:2px 12px;border:1px solid #1d2616;border-radius:4px;background:transparent;color:inherit}
 section{border-radius:12px;overflow:hidden;margin-bottom:14px;background:#1b2250e6;border:1px solid #ffffff1f}
 h2{margin:0;padding:9px 16px;font-size:1.05rem;background:linear-gradient(90deg,var(--c),transparent)}
 .chip{display:inline-block;border-radius:4px;padding:1px 10px;margin-right:8px;font-weight:700;background:var(--lcdink);color:var(--lcd)}
+.chip.dual{color:#fff;opacity:1}
 .chip.off{background:none;color:inherit;opacity:.35;font-weight:400}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;white-space:nowrap}
@@ -48,7 +50,7 @@ footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4p
 <body>
 <main>
 <div class="bezel"><div class="lcd">
-<div class="row"><div class="who"><svg id="call" role="img" preserveAspectRatio="xMinYMid meet"></svg><svg id="dmrid" role="img" preserveAspectRatio="xMinYMid meet"></svg></div><div><span class="led" id="tx">TX</span><span class="led" id="rx">RX</span><button type="button" id="lang"></button></div></div>
+<div class="row"><div class="who"><svg id="call" role="img" preserveAspectRatio="xMinYMid meet"></svg><svg id="dmrid" role="img" preserveAspectRatio="xMinYMid meet"></svg></div><div><span class="mtag" id="duplex"></span><span id="leds"></span><button type="button" id="lang"></button></div></div>
 <div class="row"><div><small data-t="state">Estado</small><b id="status">Cargando…</b></div><div id="info"></div></div>
 <div class="row"><div><small>TX</small><b id="ftx"></b></div><div><small>RX</small><b id="frx"></b></div></div>
 <div class="row"><div><small data-t="modesT">Modos</small><span id="modes"></span></div></div>
@@ -93,7 +95,7 @@ const T = {
   en: {state:'Status', modesT:'Modes', rfT:'Local RF activity', heardT:'Last heard', wait:'Standing by', ready:'Ready', rxing:'Receiving', txing:'Transmitting', nofw:'no data yet', loading:'Loading…', error:'No reply from api.php, retrying', onair:'on air', empty:'No activity recorded yet.', on:'Enabled', off:'Disabled', net:'NET', button:'Español',
     cols:['Time','Mode','Callsign','Name','Target','Source','Duration','Loss','BER','RSSI']}
 };
-let lang = '<?= $lang ?>', last = null;
+let lang = '<?= $lang ?>', last = null, lastTxt = '';
 try { const saved = localStorage.getItem('dashLang'); if (T[saved]) lang = saved; } catch (e) {}
 const t = k => T[lang][k];
 const origin = v => v === 'RED' ? t('net') : (v || '');
@@ -126,6 +128,26 @@ function table(id, rows) {
   }));
   if (!rows.length) { const td = el('td', t('empty')); td.colSpan = 10; const tr = el('tr'); tr.append(td); $(id).append(tr); }
 }
+// Con duplex y DMR activo, RX y TX se separan por slot; el tráfico sin slot enciende ambos
+let ledKey = '';
+function leds(s, live) {
+  const split = !!(s.duplex && s.modes.DMR);
+  const spec = split ? [['tx', '1'], ['tx', '2'], ['rx', '1'], ['rx', '2']] : [['tx', null], ['rx', null]];
+  const key = spec.join('|');
+  if (key !== ledKey) {
+    ledKey = key;
+    $('leds').replaceChildren(...spec.map(([k, slot]) => {
+      const e = el('span', k.toUpperCase() + (slot ? ' S' + slot : ''), 'led ' + k);
+      if (slot) e.title = 'Slot ' + slot;
+      return e;
+    }));
+  }
+  [...$('leds').children].forEach((e, i) => {
+    const [k, slot] = spec[i], dir = k === 'rx' ? 'RF' : 'RED';
+    e.classList.toggle('on', live.some(r => r.src === dir && (slot === null || r.mode !== 'DMR' || r.slot === slot)));
+  });
+  $('duplex').textContent = s.duplex ? 'Duplex' : 'Simplex';
+}
 function render(d) {
     const s = d.station;
     document.title = `Hotspot: ${s.call} - ${s.id}   MMDVMHost Dashboard by HP3ICC`;
@@ -139,13 +161,23 @@ function render(d) {
     $('modes').replaceChildren(...Object.entries(s.modes).map(([n, on]) => {
       const c = el('span', n, on ? 'chip' : 'chip off');
       c.title = on ? t('on') : t('off');
-      const now = d.heard.find(r => r.active && r.mode === n);
-      if (now) c.className += now.src === 'RF' ? ' rx' : ' tx';
+      const now = d.heard.filter(r => r.active && r.mode === n);
+      const color = r => r ? (r.src === 'RF' ? '#15803d' : '#c81e1e') : null;
+      const split = n === 'DMR' && s.duplex && s.modes.DMR;
+      const a = split ? color(now.find(r => r.slot === '1')) : null;
+      const b = split ? color(now.find(r => r.slot === '2')) : null;
+      if (a && b && a !== b) {
+        // Actividad distinta en los dos slots: bandera diagonal, slot 1 a la izquierda y slot 2 a la derecha
+        c.className += ' dual';
+        c.style.background = `linear-gradient(115deg, ${a} 50%, ${b} 50%)`;
+      } else if (a || b || now.length) {
+        const r = a || b ? (a ? now.find(x => x.slot === '1') : now.find(x => x.slot === '2')) : now[0];
+        c.className += r.src === 'RF' ? ' rx' : ' tx';
+      }
       return c;
     }));
     const live = d.heard.filter(r => r.active);
-    $('rx').classList.toggle('on', live.some(r => r.src === 'RF'));
-    $('tx').classList.toggle('on', live.some(r => r.src === 'RED'));
+    leds(s, live);
     $('status').textContent = live.length ? (live[0].src === 'RF' ? t('rxing') : t('txing')) + ' ' + live[0].mode : t('ready');
     $('air').textContent = live.length
       ? live.map(r => `${r.from}${r.name ? ' · ' + r.name : ''} → ${r.to || ''} (${r.mode}${r.slot ? ' TS' + r.slot : ''}, ${origin(r.src)})`).join(' | ')
@@ -156,12 +188,13 @@ function render(d) {
 }
 async function refresh() {
   try {
-    last = await (await fetch('api.php', {cache: 'no-store'})).json();
-    render(last);
+    const txt = await (await fetch('api.php', {cache: 'no-store'})).text();
+    if (txt !== lastTxt) { last = JSON.parse(txt); render(last); lastTxt = txt; }
   } catch (e) {
+    lastTxt = '';
     $('status').textContent = t('error');
   }
-  setTimeout(refresh, 2000);
+  setTimeout(refresh, document.hidden ? 5000 : 500);
 }
 $('lang').onclick = () => {
   lang = lang === 'es' ? 'en' : 'es';

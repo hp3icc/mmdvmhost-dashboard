@@ -26,9 +26,7 @@ function push_event(array &$list, array &$open, $key, $end, array $d) {
 }
 
 function parse_log(array &$list, array &$open, &$mode) {
-    $files = glob(cfg('DASH_LOGDIR', '/var/log/mmdvmh') . '/' . cfg('DASH_LOGPREFIX', 'MMDVMH') . '*.log') ?: [];
-    sort($files);
-    foreach (array_slice($files, -2) as $f) foreach (tail_lines($f) as $line) {
+    foreach (array_slice(log_files(), -2) as $f) foreach (tail_lines($f) as $line) {
         if (!preg_match('/^\w: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.\d+ (.*)$/', $line, $m)) continue;
         list(, $ts, $msg) = $m;
         if (preg_match('/^Mode set to (.+)$/', $msg, $x)) { $mode = trim($x[1]); continue; }
@@ -114,35 +112,76 @@ function station() {
         'rx' => (int) ($ini['Info']['RXFrequency'] ?? 0),
         'tx' => (int) ($ini['Info']['TXFrequency'] ?? 0),
         'modes' => $modes,
+        'duplex' => in_array(strtolower($ini['General']['Duplex'] ?? '0'), ['1', 'true'], true),
         'temp' => $temp ? round($temp / 1000, 1) : null,
     ];
 }
 
-// El firmware solo se anuncia al arrancar MMDVMHost, por eso se guarda en caché
+function log_files() {
+    $files = glob(cfg('DASH_LOGDIR', '/var/log/mmdvmh') . '/' . cfg('DASH_LOGPREFIX', 'MMDVMH') . '*.log') ?: [];
+    sort($files);
+    return $files;
+}
+
+function file_stamp(array $files) {
+    $s = '';
+    foreach ($files as $f) $s .= $f . '|' . @filemtime($f) . '|' . @filesize($f) . ';';
+    return $s;
+}
+
+// Analiza el log (o MQTT) solo cuando los archivos cambian; si no, responde desde la caché
+function parsed_events($source) {
+    $dir = cfg('DASH_DATADIR', '/opt/data-files');
+    $files = $source === 'mqtt' ? [cfg('DASH_MQTT_FILE', '/tmp/mmdvm-mqtt.jsonl')] : array_slice(log_files(), -2);
+    $stamp = md5(file_stamp($files) . file_stamp(["$dir/DMRIds.dat", "$dir/DMRId.dat", cfg('DASH_NXDN_CSV', "$dir/NXDN.csv")]));
+    $cache = sys_get_temp_dir() . "/mmdvm-events-$source.json";
+    $c = json_decode((string) @file_get_contents($cache), true);
+    if (isset($c['stamp']) && $c['stamp'] === $stamp) return [$c['list'], $c['mode']];
+    $list = []; $open = []; $mode = 'IDLE';
+    if ($source === 'mqtt') parse_mqtt($list, $open, $mode); else parse_log($list, $open, $mode);
+    $list = add_names(nxdn_callsigns(array_slice($list, -200)));
+    $tmp = $cache . '.' . getmypid();
+    if (@file_put_contents($tmp, json_encode(['stamp' => $stamp, 'list' => $list, 'mode' => $mode], JSON_INVALID_UTF8_SUBSTITUTE))) @rename($tmp, $cache);
+    return [$list, $mode];
+}
+
+// El firmware solo se anuncia al arrancar MMDVMHost: se lee solo lo nuevo del log y se guarda en caché
 function firmware($source) {
-    $cache = sys_get_temp_dir() . '/mmdvm-firmware.txt';
-    $found = null;
+    $cache = sys_get_temp_dir() . '/mmdvm-firmware.json';
+    $c = json_decode((string) @file_get_contents($cache), true) ?: [];
+    $value = $c['value'] ?? '';
     if ($source === 'mqtt') {
         foreach (tail_lines(cfg('DASH_MQTT_FILE', '/tmp/mmdvm-mqtt.jsonl')) as $line) {
             $p = explode("\t", $line, 2);
             $j = isset($p[1]) ? json_decode($p[1], true) : null;
-            if (isset($j['Modem']['description'])) $found = $j['Modem']['description'];
+            if (isset($j['Modem']['description'])) $value = $j['Modem']['description'];
         }
-    } else {
-        $files = glob(cfg('DASH_LOGDIR', '/var/log/mmdvmh') . '/' . cfg('DASH_LOGPREFIX', 'MMDVMH') . '*.log') ?: [];
-        rsort($files);
-        foreach ($files as $f) {
-            $h = @fopen($f, 'rb');
-            if (!$h) continue;
-            while (($l = fgets($h)) !== false) {
-                if (preg_match('/MMDVM protocol version: \d+, description: (.+)/', $l, $m)) $found = trim($m[1]);
-            }
-            fclose($h);
-            if ($found !== null) break;
-        }
+        return $value;
     }
-    if ($found === null) return @file_get_contents($cache) ?: '';
-    @file_put_contents($cache, $found);
+    $files = array_reverse(log_files());
+    if (!$files) return $value;
+    $newest = $files[0];
+    $size = (int) @filesize($newest);
+    $from = (($c['file'] ?? '') === $newest && ($c['offset'] ?? 0) <= $size) ? (int) $c['offset'] : 0;
+    if ($from === $size && $value !== '') return $value;
+    $found = scan_firmware($newest, $from);
+    if ($found === null && $value === '') {
+        foreach (array_slice($files, 1) as $f) { $found = scan_firmware($f, 0); if ($found !== null) break; }
+    }
+    if ($found !== null) $value = $found;
+    @file_put_contents($cache, json_encode(['file' => $newest, 'offset' => max(0, $size - 300), 'value' => $value]));
+    return $value;
+}
+
+function scan_firmware($file, $from) {
+    $h = @fopen($file, 'rb');
+    if (!$h) return null;
+    if ($from > 0) fseek($h, $from);
+    $found = null;
+    while (($l = fgets($h)) !== false) {
+        if (preg_match('/MMDVM protocol version: \d+, description: (.+)/', $l, $m)) $found = trim($m[1]);
+    }
+    fclose($h);
     return $found;
 }
 
