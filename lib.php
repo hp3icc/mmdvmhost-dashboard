@@ -20,6 +20,11 @@ function new_lines($file, &$offset, $max = 524288) {
 // Un "start" abre una transmisión; un "end" cierra la del mismo modo y slot
 function push_event(array &$list, array &$open, $key, $end, array $d) {
     $d = array_filter($d, function ($v) { return $v !== null && $v !== ''; });
+    // Un inicio de otra estación, o muy posterior, indica que la anterior quedó sin cierre (p. ej. un reinicio)
+    if (isset($open[$key]) && !$end && isset($d['from'])) {
+        $o = $list[$open[$key]];
+        if ($d['from'] !== $o['from'] || $d['time'] - $o['time'] > 200) { $list[$open[$key]]['active'] = false; unset($open[$key]); }
+    }
     if (isset($open[$key])) {
         $i = $open[$key];
         $list[$i] = array_merge($list[$i], $d, ['time' => $list[$i]['time']]);
@@ -32,6 +37,7 @@ function push_event(array &$list, array &$open, $key, $end, array $d) {
 
 function parse_log(array $lines, array &$list, array &$open, &$mode) {
     foreach ($lines as $line) {
+        if (strncmp($line, 'D:', 2) === 0) continue;  // depuración: no aporta nada a la página
         if (!preg_match('/^\w: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.\d+ (.*)$/', $line, $m)) continue;
         list(, $ts, $msg) = $m;
         if (preg_match('/^Mode set to (.+)$/', $msg, $x)) { $mode = trim($x[1]); continue; }
@@ -46,7 +52,7 @@ function parse_log(array $lines, array &$list, array &$open, &$mode) {
         if (preg_match('/([\d.]+) seconds/', $text, $y)) $d['secs'] = (float) $y[1];
         if (preg_match('/BER: ([\d.]+)%/', $text, $y)) $d['ber'] = (float) $y[1];
         if (preg_match('/([\d.]+)% packet loss/', $text, $y)) $d['loss'] = (float) $y[1];
-        if (preg_match('/RSSI: (-\d+)/', $text, $y)) $d['rssi'] = (int) $y[1];
+        if (preg_match('~RSSI: -?\d+/-?\d+/(-\d+)~', $text, $y)) $d['rssi'] = (int) $y[1];
         push_event($list, $open, $name . $x[2], $end, $d);
     }
 }
@@ -83,6 +89,7 @@ function parse_mqtt(array $lines, array &$list, array &$open, &$mode, &$fw) {
                 'from' => pick($e, ['source_cs', 'source_callsign', 'source_info', 'src_info', 'source_id', 'src_id']),
                 'to' => $to, 'secs' => pick($e, ['duration']), 'ber' => pick($e, ['ber']),
                 'loss' => pick($e, ['loss', 'packet_loss']),
+                'rssi' => isset($e['rssi']) && is_array($e['rssi']) ? pick($e['rssi'], ['ave']) : null,
             ]);
         }
     }

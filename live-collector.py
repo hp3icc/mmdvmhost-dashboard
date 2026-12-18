@@ -187,6 +187,11 @@ class State:
         """Un "start" abre una transmisión; un "end" cierra la del mismo modo y slot."""
         d = {k: v for k, v in d.items() if v is not None and v != ''}
         r = self.open.get(key)
+        # Un inicio de otra estación, o muy posterior, indica que la anterior quedó sin cierre (p. ej. un reinicio)
+        if r is not None and not end and 'from' in d and (d['from'] != r['from'] or d['time'] - r['time'] > 200):
+            r['active'] = False
+            del self.open[key]
+            r = None
         if r is not None:
             d.pop('time', None)
             r.update(d)
@@ -208,11 +213,14 @@ MODE = re.compile(r'^(DMR Slot (\d)|D-Star|YSF|P25|NXDN|M17), (.*)$')
 END = re.compile(r'end of|transmission lost|watchdog has expired')
 ROUTE = re.compile(r'(RF|network) .*?from (.+?) to (.+?)(?:,| via |$)')
 FW = re.compile(r'MMDVM protocol version: \d+, description: (.+)')
+# RSSI viene como mínimo/máximo/promedio: se usa el promedio
 VALUES = (('secs', re.compile(r'([\d.]+) seconds'), float), ('ber', re.compile(r'BER: ([\d.]+)%'), float),
-          ('loss', re.compile(r'([\d.]+)% packet loss'), float), ('rssi', re.compile(r'RSSI: (-\d+)'), int))
+          ('loss', re.compile(r'([\d.]+)% packet loss'), float), ('rssi', re.compile(r'RSSI: -?\d+/-?\d+/(-\d+)'), int))
 
 
 def parse_log(st, line):
+    if line.startswith('D:'):  # depuración (una por trama de audio): no aporta nada a la página
+        return
     m = LINE.match(line)
     if not m:
         return
@@ -273,11 +281,13 @@ def parse_mqtt(st, line):
             if to is not None and pick(e, 'destination_type') != 'individual':
                 to = ('DG-ID ' if name == 'YSF' else 'TG ') + to
         src = pick(e, 'source')
+        rssi = e.get('rssi')
         st.push(name + (slot or ''), action in ('end', 'lost'), {
             'time': int(ts), 'mode': name, 'slot': slot,
             'src': None if src is None else 'RF' if src.lower() == 'rf' else 'RED',
             'from': pick(e, 'source_cs', 'source_callsign', 'source_info', 'src_info', 'source_id', 'src_id'),
-            'to': to, 'secs': pick(e, 'duration'), 'ber': pick(e, 'ber'), 'loss': pick(e, 'loss', 'packet_loss')})
+            'to': to, 'secs': pick(e, 'duration'), 'ber': pick(e, 'ber'), 'loss': pick(e, 'loss', 'packet_loss'),
+            'rssi': pick(rssi, 'ave') if isinstance(rssi, dict) else None})
 
 
 # ---------- Lectura incremental ----------

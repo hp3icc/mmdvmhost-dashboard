@@ -67,6 +67,18 @@ NXDN usa su propio listado; los demás modos usan el de DMR ID. Si no están en 
 
 Los listados se leen completos una sola vez y se releen solo si cambiaron y pasaron `DASH_NAMES_HOURS` horas. Para aplicar un listado nuevo de inmediato, reinicia el recolector; sin recolector, borra los archivos `mmdvm-names-*` de la carpeta temporal.
 
+## RSSI
+La columna RSSI muestra el promedio en dBm de lo recibido por RF; el tráfico de red no tiene RSSI. MMDVMHost solo lo registra si `RSSI.dat` contiene datos, y el archivo original está vacío. Para hotspots con MMDVM_HS, cuyo firmware ya entrega dBm, basta con:
+
+```
+30 -30
+140 -140
+141 0
+```
+
+La última línea evita mostrar valores falsos si la placa no es un hotspot. Los repetidores necesitan la tabla de su radio (carpeta `RSSI` de MMDVMHost). Si el log indica `Loaded 0 RSSI data mapping points`, la tabla está vacía.
+
+## Horario
 Los logs de MMDVMHost se interpretan como UTC; la página muestra la hora local del navegador.
 
 ## MQTT (opcional)
