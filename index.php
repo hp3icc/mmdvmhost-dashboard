@@ -1,4 +1,4 @@
-<?php const DASH_VERSION = '1.1.0'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.2.1'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -24,7 +24,8 @@ main{max-width:1150px;margin:auto;padding:18px 12px}
 #air{display:block;border:0;border-radius:5px;padding:10px 14px;margin:4px 0;font-size:1.25rem;font-weight:700;background:#1d261618}
 .led.rx.on{background:#15803d;border-color:#15803d;color:#fff}
 .led.tx.on{background:#c81e1e;border-color:#c81e1e;color:#fff}
-.mtag{display:inline-block;margin-right:8px;font-size:.8rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.8}
+#leds{display:inline-grid;grid-template-columns:auto auto;gap:4px 6px;vertical-align:middle}
+#leds .led{margin:0;text-align:center}
 .chip.rx{background:#15803d;color:#fff;opacity:1}
 .chip.tx{background:#c81e1e;color:#fff;opacity:1}
 #lang{font:inherit;font-weight:700;cursor:pointer;margin-left:14px;padding:2px 12px;border:1px solid #1d2616;border-radius:4px;background:transparent;color:inherit}
@@ -41,6 +42,8 @@ a{color:#7dd3fc;font-weight:700}
 footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4px 0}
 @media (max-width:600px){
   .row:first-child{flex-wrap:wrap;gap:8px}
+  .freq{gap:2px}
+  .freq>div{flex:1 1 100%}
   .who{flex:1 1 100%;width:100%;min-width:0}
   #call{height:84px;width:100%;max-width:none}
   #dmrid{height:36px;width:100%;max-width:none;margin-top:0}
@@ -50,9 +53,9 @@ footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4p
 <body>
 <main>
 <div class="bezel"><div class="lcd">
-<div class="row"><div class="who"><svg id="call" role="img" preserveAspectRatio="xMinYMid meet"></svg><svg id="dmrid" role="img" preserveAspectRatio="xMinYMid meet"></svg></div><div><span class="mtag" id="duplex"></span><span id="leds"></span><button type="button" id="lang"></button></div></div>
+<div class="row"><div class="who"><svg id="call" role="img" preserveAspectRatio="xMinYMid meet"></svg><svg id="dmrid" role="img" preserveAspectRatio="xMinYMid meet"></svg></div><div><span id="leds"></span><button type="button" id="lang"></button></div></div>
 <div class="row"><div><small data-t="state">Estado</small><b id="status">Cargando…</b></div><div id="info"></div></div>
-<div class="row"><div><small>TX</small><b id="ftx"></b></div><div><small>RX</small><b id="frx"></b></div></div>
+<div class="row freq"><div><b id="duplex"></b></div><div><small>TX</small><b id="ftx"></b></div><div><small>RX</small><b id="frx"></b></div></div>
 <div class="row"><div><small data-t="modesT">Modos</small><span id="modes"></span></div></div>
 <div id="air" aria-live="polite"></div>
 <div class="row"><div><small>Firmware MMDVM</small><b id="fw"></b></div></div>
@@ -132,7 +135,7 @@ function table(id, rows) {
 let ledKey = '';
 function leds(s, live) {
   const split = !!(s.duplex && s.modes.DMR);
-  const spec = split ? [['tx', '1'], ['tx', '2'], ['rx', '1'], ['rx', '2']] : [['tx', null], ['rx', null]];
+  const spec = split ? [['tx', '1'], ['rx', '1'], ['tx', '2'], ['rx', '2']] : [['tx', null], ['rx', null]];
   const key = spec.join('|');
   if (key !== ledKey) {
     ledKey = key;
@@ -186,7 +189,11 @@ function render(d) {
     const seen = new Set();
     table('heard', d.heard.filter(r => !seen.has(r.from) && seen.add(r.from)).slice(0, 30));
 }
-async function refresh() {
+// Consulta inmediata al recibir aviso del recolector; sin él, consulta cada 0,5 s
+let busy = false, again = false, liveOK = false;
+async function pull() {
+  if (busy) { again = true; return; }
+  busy = true;
   try {
     const txt = await (await fetch('api.php', {cache: 'no-store'})).text();
     if (txt !== lastTxt) { last = JSON.parse(txt); render(last); lastTxt = txt; }
@@ -194,7 +201,19 @@ async function refresh() {
     lastTxt = '';
     $('status').textContent = t('error');
   }
-  setTimeout(refresh, document.hidden ? 5000 : 500);
+  busy = false;
+  if (again) { again = false; pull(); }
+}
+function poll() {
+  pull();
+  setTimeout(poll, liveOK ? 5000 : (document.hidden ? 5000 : 500));
+}
+function connectLive() {
+  if (!window.EventSource) return;
+  const es = new EventSource('live/stream');
+  es.onopen = () => { liveOK = true; };
+  es.addEventListener('change', pull);
+  es.onerror = () => { liveOK = false; es.close(); setTimeout(connectLive, 10000); };
 }
 $('lang').onclick = () => {
   lang = lang === 'es' ? 'en' : 'es';
@@ -202,7 +221,8 @@ $('lang').onclick = () => {
   translate();
 };
 translate();
-refresh();
+connectLive();
+poll();
 </script>
 </body>
 </html>
