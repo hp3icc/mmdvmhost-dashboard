@@ -1,4 +1,4 @@
-<?php const DASH_VERSION = '1.3.4'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
+<?php const DASH_VERSION = '1.4.0'; $lang = strtolower((string) getenv('DASH_LANGUAGE')) === 'en' ? 'en' : 'es'; ?>
 <!doctype html>
 <html lang="<?= $lang ?>">
 <head>
@@ -29,6 +29,18 @@ main{max-width:1150px;margin:auto;padding:18px 12px}
 .chip.rx{background:#15803d;color:#fff;opacity:1}
 .chip.tx{background:#c81e1e;color:#fff;opacity:1}
 #lang{font:inherit;font-weight:700;cursor:pointer;margin-left:14px;padding:2px 12px;border:1px solid #1d2616;border-radius:4px;background:transparent;color:inherit}
+#sfr{font:inherit;font-weight:700;margin-left:12px;padding:1px 12px;border:1px solid #1d261655;border-radius:4px;background:transparent;color:inherit;opacity:.45}
+#sfr.on{opacity:1;background:var(--lcdink);color:var(--lcd)}
+#sfr.air{background:#c81e1e;border-color:#c81e1e;color:#fff}
+#sfr:not(:disabled){cursor:pointer;opacity:1}
+dialog{max-width:430px;border:1px solid #ffffff33;border-radius:12px;background:#1b2250;color:var(--ink);padding:20px}
+dialog::backdrop{background:#000a}
+dialog h3{margin:0 0 8px}dialog p{margin:0 0 12px;color:var(--mute)}
+dialog label{display:block}dialog input{display:block;width:100%;font:inherit;padding:8px 10px;margin-top:4px;border-radius:6px;border:1px solid #ffffff44;background:#111635;color:inherit}
+dialog .acts{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+dialog button{font:inherit;font-weight:700;cursor:pointer;padding:6px 16px;border-radius:6px;border:1px solid #ffffff44;background:transparent;color:inherit}
+dialog #sfrGo{background:#0e8a9c;border-color:#0e8a9c}dialog button:disabled{opacity:.5;cursor:default}
+#sfrMsg{min-height:1.5em;margin:10px 0 0;color:#fca5a5}
 section{border-radius:12px;overflow:hidden;margin-bottom:14px;background:#1b2250e6;border:1px solid #ffffff1f}
 h2{margin:0;padding:9px 16px;font-size:1.05rem;background:linear-gradient(90deg,var(--c),transparent)}
 .chip{display:inline-block;border-radius:4px;padding:1px 10px;margin-right:8px;font-weight:700;background:var(--lcdink);color:var(--lcd)}
@@ -55,7 +67,7 @@ footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4p
 <div class="bezel"><div class="lcd">
 <div class="row"><div class="who"><svg id="call" role="img" preserveAspectRatio="xMinYMid meet"></svg><svg id="dmrid" role="img" preserveAspectRatio="xMinYMid meet"></svg></div><div><span id="leds"></span><button type="button" id="lang"></button></div></div>
 <div class="row"><div><small data-t="state">Estado</small><b id="status">Cargando…</b></div><div id="info"></div></div>
-<div class="row freq"><div><b id="duplex"></b></div><div><small>TX</small><b id="ftx"></b></div><div><small>RX</small><b id="frx"></b></div></div>
+<div class="row freq"><div><b id="duplex"></b><button type="button" id="sfr" hidden>SFR</button></div><div><small>TX</small><b id="ftx"></b></div><div><small>RX</small><b id="frx"></b></div></div>
 <div class="row"><div><small data-t="modesT">Modos</small><span id="modes"></span></div></div>
 <div id="air" aria-live="polite"></div>
 <div class="row"><div><small>Firmware MMDVM</small><b id="fw"></b></div></div>
@@ -69,6 +81,12 @@ footer{text-align:center;color:var(--mute);padding:6px 0 14px}footer p{margin:4p
 <?php endif; ?>
 </footer>
 </main>
+<dialog id="sfrBox" aria-labelledby="sfrT"><form method="dialog" id="sfrForm">
+<h3 id="sfrT"></h3><p data-t="sfrHelp"></p>
+<label><span data-t="sfrPass"></span><input type="password" id="sfrPass" autocomplete="current-password" required></label>
+<p id="sfrMsg" role="status"></p>
+<div class="acts"><button type="button" id="sfrNo" data-t="cancel"></button><button type="submit" id="sfrGo"></button></div>
+</form></dialog>
 <script>
 const $ = id => document.getElementById(id);
 function el(tag, text, cls) {
@@ -94,8 +112,12 @@ function dots(text, target) {
 }
 const T = {
   es: {state:'Estado', modesT:'Modos', rfT:'Actividad por RF (local)', heardT:'Últimas estaciones escuchadas', wait:'En espera', ready:'Listo', rxing:'Recibiendo', txing:'Transmitiendo', nofw:'sin datos todavía', loading:'Cargando…', error:'Sin respuesta de api.php, reintentando', onair:'en el aire', empty:'Aún no hay actividad registrada.', on:'Activo', off:'Apagado', net:'RED', button:'English', viaLive:'En vivo', noNames:'En vivo, sin listado de nombres DMR', viaPhp:'Sin recolector: consulta cada 5 s',
+    rptg:'Repitiendo', sfrOn:'SFR activado: repetidor DMR de una sola frecuencia', sfrOff:'SFR apagado: repetidor DMR de una sola frecuencia', sfrAskOn:'Activar SFR', sfrAskOff:'Apagar SFR', sfrHelp:'El hotspot repite en el otro timeslot, al instante y en la misma frecuencia, lo que recibe en DMR con su código de color. Al cambiarlo, MMDVMHost se reinicia y tarda unos segundos.', sfrPass:'Contraseña de control', cancel:'Cancelar', go:{true:'Activar', false:'Apagar'}, wait2:'Aplicando…',
+    sfrErr:{403:'Contraseña incorrecta', 409:'Hay una transmisión en curso, espera a que termine', 429:'Ya hay un cambio en marcha', 502:'El módem no aceptó el cambio', 504:'MMDVMHost no ha confirmado el cambio', 0:'No se pudo cambiar'},
     cols:['Hora','Modo','Indicativo','Nombre','Destino','Origen','Duración','Pérdida','BER','RSSI']},
   en: {state:'Status', modesT:'Modes', rfT:'Local RF activity', heardT:'Last heard', wait:'Standing by', ready:'Ready', rxing:'Receiving', txing:'Transmitting', nofw:'no data yet', loading:'Loading…', error:'No reply from api.php, retrying', onair:'on air', empty:'No activity recorded yet.', on:'Enabled', off:'Disabled', net:'NET', button:'Español', viaLive:'Live', noNames:'Live, DMR name list not loaded', viaPhp:'No collector: polling every 5 s',
+    rptg:'Repeating', sfrOn:'SFR on: DMR single frequency repeater', sfrOff:'SFR off: DMR single frequency repeater', sfrAskOn:'Turn SFR on', sfrAskOff:'Turn SFR off', sfrHelp:'The hotspot repeats what it receives in DMR with its color code, at once, on the other timeslot of the same frequency. Changing it restarts MMDVMHost, which takes a few seconds.', sfrPass:'Control password', cancel:'Cancel', go:{true:'Turn on', false:'Turn off'}, wait2:'Applying…',
+    sfrErr:{403:'Wrong password', 409:'There is a transmission in progress, wait for it to end', 429:'A change is already in progress', 502:'The modem refused the change', 504:'MMDVMHost has not confirmed the change', 0:'It could not be changed'},
     cols:['Time','Mode','Callsign','Name','Target','Source','Duration','Loss','BER','RSSI']}
 };
 let lang = '<?= $lang ?>', last = null, lastTxt = '';
@@ -182,7 +204,8 @@ function render(d) {
     }));
     const live = d.heard.filter(r => r.active);
     leds(s, live);
-    $('status').textContent = live.length ? (live[0].src === 'RF' ? t('rxing') : t('txing')) + ' ' + live[0].mode : t('ready');
+    const rpt = sfr(s, d.firmware, live);
+    $('status').textContent = live.length ? (live[0].src === 'RF' ? (rpt ? t('rptg') : t('rxing')) : t('txing')) + ' ' + live[0].mode : t('ready');
     $('air').textContent = live.length
       ? live.map(r => `${r.from}${r.name ? ' · ' + r.name : ''} → ${target(r)} (${r.mode}${r.slot ? ' TS' + r.slot : ''}, ${origin(r.src)})`).join(' | ')
       : t('wait');
@@ -190,6 +213,38 @@ function render(d) {
     const seen = new Set();
     table('heard', d.heard.filter(r => !seen.has(r.from) && seen.add(r.from)).slice(0, 30));
 }
+// SFR: solo con firmware que lo anuncie, en simplex y con DMR. Es un botón si hay contraseña de control definida
+function sfr(s, fw, live) {
+  const b = $('sfr');
+  b.hidden = !/\bSFR\b/.test(fw || '') || s.duplex || !s.modes.DMR;
+  if (b.hidden) return false;
+  const rpt = s.sfr && live.some(r => r.src === 'RF' && r.mode === 'DMR');
+  b.disabled = !s.control;
+  b.className = (s.sfr ? 'on' : '') + (rpt ? ' air' : '');
+  b.title = s.sfr ? t('sfrOn') : t('sfrOff');
+  b.setAttribute('aria-pressed', !!s.sfr);
+  if (rpt) document.querySelector('#leds .tx').classList.add('on');
+  return rpt;
+}
+function sfrTexts(on) { $('sfrT').textContent = t(on ? 'sfrAskOn' : 'sfrAskOff'); $('sfrGo').textContent = t('go')[on]; }
+$('sfr').onclick = () => {
+  sfrTexts(!last.station.sfr);
+  $('sfrMsg').textContent = ''; $('sfrPass').value = '';
+  $('sfrBox').showModal(); $('sfrPass').focus();
+};
+$('sfrNo').onclick = () => $('sfrBox').close();
+$('sfrForm').onsubmit = async e => {
+  e.preventDefault();
+  const on = !last.station.sfr;
+  $('sfrGo').disabled = true; $('sfrMsg').textContent = t('wait2');
+  let code = 0;
+  try {
+    code = (await fetch('live/sfr', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on, pass: $('sfrPass').value})})).status;
+  } catch (x) {}
+  $('sfrGo').disabled = false;
+  if (code === 200) $('sfrBox').close();
+  else $('sfrMsg').textContent = t('sfrErr')[code] || t('sfrErr')[0];
+};
 // El recolector envía el estado completo y no se usa PHP. Solo si no responde se consulta api.php cada 5 s
 let live = null, timer = 0, guard, busy = false;
 function via(k) { $('via').dataset.t = k; $('via').textContent = t(k); }
