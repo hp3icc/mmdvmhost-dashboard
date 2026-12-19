@@ -137,8 +137,20 @@ WantedBy=multi-user.target
 
 El recolector necesita las mismas variables `DASH_*` que el dashboard, definidas en su propio servicio, y permiso de lectura sobre `MMDVM.ini`, los logs y los listados. Escucha solo en `127.0.0.1:8765`; lighttpd lo publica en `/live/`. Se puede cambiar el puerto con `DASH_LIVE_PORT`, y en tal caso hay que editar también `live.conf`. Para comprobar los datos que envía, abre `/live/state`.
 
+## SFR (repetidor DMR de una sola frecuencia)
+Con firmware MMDVM_HS 1.7.0 o superior (el que anuncia `SFR`), en simplex y con DMR activo, junto a «Simplex» aparece el indicador **SFR**: oscuro si está activado y rojo mientras repite. Requiere un MMDVMHost que entienda `SFR=` en `[DMR]`.
+
+Para cambiarlo desde la página, define una contraseña en el recolector. Sin ella solo se ve el estado.
+
+| Variable | Valor por defecto | Uso |
+|---|---|---|
+| `DASH_CONTROL_PASS` | vacío | Contraseña para activar o apagar el SFR. Vacío: sin control |
+| `DASH_RESTART_CMD` | `pkill -x MMDVMHost` | Orden que reinicia MMDVMHost, que solo lee `MMDVM.ini` al arrancar |
+
+El recolector debe poder escribir `MMDVM.ini` y su carpeta, y ejecutar esa orden. El cambio se rechaza si hay una transmisión en curso. La elección se guarda en `DASH_DATADIR/sfr.conf`, para las instalaciones que rehacen `MMDVM.ini` en cada arranque.
+
 ## Seguridad
-El dashboard es de solo lectura, no tiene inicio de sesión y muestra indicativos y frecuencias. No publica las contraseñas de `MMDVM.ini`. Protégelo si lo expones a Internet.
+Salvo el interruptor del SFR, si se define su contraseña, el dashboard es de solo lectura. No tiene inicio de sesión y muestra indicativos y frecuencias. No publica las contraseñas de `MMDVM.ini`. Protégelo si lo expones a Internet: por HTTP la contraseña de control viaja sin cifrar.
 
 ## Autor
 HP3ICC

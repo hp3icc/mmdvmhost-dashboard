@@ -4,9 +4,12 @@ Es un proceso permanente: guarda todo en memoria y procesa solo las líneas nuev
 Solo escucha en 127.0.0.1; lighttpd lo publica en /live/. Sin dependencias externas."""
 import calendar
 import glob
+import hmac
 import json
 import os
 import re
+import shutil
+import subprocess
 import threading
 import time
 import zlib
@@ -27,10 +30,14 @@ DATADIR = cfg('DASH_DATADIR', '/opt/data-files')
 NAMES_HOURS = float(cfg('DASH_NAMES_HOURS', '24'))
 MAX_TAIL = 524288
 KEEP = 200
+# Interruptor del SFR: sin contraseña la página solo muestra el estado
+CONTROL_PASS = cfg('DASH_CONTROL_PASS', '')
+RESTART = cfg('DASH_RESTART_CMD', 'pkill -x MMDVMHost')
 
 cond = threading.Condition()
 version = 0
 payload = b''
+sfr_log = []  # lo que MMDVMHost va diciendo del SFR: confirma que el módem aceptó el cambio
 
 
 def stat_key(path):
@@ -221,6 +228,7 @@ END = re.compile(r'end of|ended (?:RF|network) |transmission lost|watchdog has e
 DATA = re.compile(r'data header|ended (?:RF|network) data|data transmission lost|CSBK')
 ROUTE = re.compile(r'(RF|network) .*?from (.+?) to (.+?)(?:,| via |$)')
 FW = re.compile(r'MMDVM protocol version: \d+, description: (.+)')
+SFR = re.compile(r'^DMR SFR: (on|off)$')
 # RSSI viene como mínimo/máximo/promedio: se usa el promedio
 VALUES = (('secs', re.compile(r'([\d.]+) seconds'), float), ('ber', re.compile(r'BER: ([\d.]+)%'), float),
           ('loss', re.compile(r'([\d.]+)% packet loss'), float), ('rssi', re.compile(r'RSSI: -?\d+/-?\d+/(-\d+)'), int))
@@ -244,6 +252,9 @@ def parse_log(st, line):
         f = FW.search(msg)
         if f:
             st.fw = f.group(1).strip()
+        f = SFR.match(msg)
+        if f:
+            sfr_log.append(f.group(1) == 'on')
         return
     slot, text = x.group(2) or '', x.group(3)
     name = 'DMR' if slot else x.group(1)
@@ -384,7 +395,8 @@ def station():
             'rx': number(info.get('RXFrequency', '')), 'tx': number(info.get('TXFrequency', '')),
             'modes': {n: ini.get(s, {}).get('Enable', '') not in ('', '0') for s, n in (
                 ('D-Star', 'D-Star'), ('DMR', 'DMR'), ('System Fusion', 'YSF'), ('P25', 'P25'), ('NXDN', 'NXDN'), ('M17', 'M17'))},
-            'duplex': gen.get('Duplex', '0').lower() in ('1', 'true')}
+            'duplex': gen.get('Duplex', '0').lower() in ('1', 'true'),
+            'sfr': ini.get('DMR', {}).get('SFR', '') == '1', 'control': bool(CONTROL_PASS)}
 
 
 def temperature():
@@ -449,6 +461,57 @@ def watch():
         time.sleep(0.05)
 
 
+# ---------- Interruptor del SFR ----------
+sfr_lock = threading.Lock()
+
+
+def write_sfr(on):
+    """SFR= en [DMR] de MMDVM.ini: cambia la línea o la añade al principio de la sección."""
+    with open(INI, encoding='utf-8', errors='surrogateescape', newline='') as h:
+        lines = h.read().splitlines(True)
+    new, sec, at = 'SFR=%d\n' % on, '', None
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith('[') and s.endswith(']'):
+            sec = s[1:-1]
+            if sec == 'DMR':
+                at = i + 1
+        elif sec == 'DMR' and re.match(r'SFR\s*=', s):
+            lines[i], at = new, None
+            break
+    else:
+        if at is None:
+            raise ValueError('MMDVM.ini sin [DMR]')
+        lines.insert(at, new)
+    tmp = INI + '.tmp'
+    with open(tmp, 'w', encoding='utf-8', errors='surrogateescape', newline='') as h:
+        h.writelines(lines)
+    shutil.copymode(INI, tmp)
+    os.replace(tmp, INI)
+
+
+def set_sfr(on):
+    """Devuelve el código HTTP. MMDVMHost solo lee el .ini al arrancar: hay que reiniciarlo."""
+    info = json.loads(payload or b'{}')
+    if any(r['active'] for r in info.get('heard', [])):
+        return 409
+    write_sfr(on)
+    try:  # hay instalaciones que rehacen el .ini en cada arranque: aquí queda la elección, junto al valor inicial
+        with open(os.path.join(DATADIR, 'sfr.conf'), 'w') as h:
+            h.write('%s %d\n' % (cfg('SFR_DMR', '0'), on))
+    except OSError:
+        pass
+    seen = len(sfr_log)
+    subprocess.call(RESTART, shell=True)
+    if SOURCE == 'mqtt':
+        return 200
+    for _ in range(100):
+        time.sleep(0.2)
+        if len(sfr_log) > seen:
+            return 200 if sfr_log[-1] == on else 502
+    return 504
+
+
 # ---------- Servidor ----------
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.0'
@@ -463,6 +526,38 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Accel-Buffering', 'no')
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        # Con application/json otra web no puede enviar la orden desde el navegador del usuario
+        if self.path.split('?')[0] != '/live/sfr' or not CONTROL_PASS:
+            return self.send_error(404)
+        if not self.headers.get('Content-Type', '').startswith('application/json'):
+            return self.send_error(415)
+        try:
+            size = int(self.headers.get('Content-Length', ''))
+            if not 0 < size <= 1024:
+                raise ValueError
+            data = json.loads(self.rfile.read(size))
+            on, word = data['on'], str(data['pass'])
+            if not isinstance(on, bool):
+                raise ValueError
+        except (ValueError, TypeError, KeyError):
+            return self.send_error(400)
+        if not sfr_lock.acquire(blocking=False):
+            return self.send_error(429)
+        try:
+            if not hmac.compare_digest(word.encode('utf-8', 'replace'), CONTROL_PASS.encode('utf-8', 'replace')):
+                time.sleep(2)  # frena los intentos
+                return self.send_error(403)
+            code = set_sfr(on)
+        except (OSError, ValueError) as e:
+            print('SFR:', repr(e), flush=True)
+            code = 500
+        finally:
+            sfr_lock.release()
+        if code != 200:
+            return self.send_error(code)
+        self.reply('application/json', b'{"ok":true}')
 
     def do_GET(self):
         path = self.path.split('?')[0]
