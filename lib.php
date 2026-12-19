@@ -154,7 +154,6 @@ function station() {
         'modes' => $modes,
         'duplex' => in_array(strtolower($ini['General']['Duplex'] ?? '0'), ['1', 'true'], true),
         'sfr' => ($ini['DMR']['SFR'] ?? '') === '1',
-        'control' => false,  // el interruptor necesita el recolector
         'temp' => $temp ? round($temp / 1000, 1) : null,
     ];
 }
