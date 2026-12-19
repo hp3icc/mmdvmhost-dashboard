@@ -147,7 +147,7 @@ Para cambiarlo desde la página, define una contraseña en el recolector. Sin el
 | `DASH_CONTROL_PASS` | vacío | Contraseña para activar o apagar el SFR. Vacío: sin control |
 | `DASH_RESTART_CMD` | `pkill -x MMDVMHost` | Orden que reinicia MMDVMHost, que solo lee `MMDVM.ini` al arrancar |
 
-El recolector debe poder escribir `MMDVM.ini` y su carpeta, y ejecutar esa orden. El cambio se rechaza si hay una transmisión en curso. La elección se guarda en `DASH_DATADIR/sfr.conf`, junto al valor de `SFR_DMR`, para los contenedores que rehacen `MMDVM.ini` en cada arranque.
+El recolector debe poder escribir `MMDVM.ini` y su carpeta, y ejecutar esa orden. El cambio se rechaza si hay una transmisión en curso. La elección se guarda en `DASH_DATADIR/sfr.conf`, para las instalaciones que rehacen `MMDVM.ini` en cada arranque.
 
 ## Seguridad
 Salvo el interruptor del SFR, si se define su contraseña, el dashboard es de solo lectura. No tiene inicio de sesión y muestra indicativos y frecuencias. No publica las contraseñas de `MMDVM.ini`. Protégelo si lo expones a Internet: por HTTP la contraseña de control viaja sin cifrar.

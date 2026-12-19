@@ -496,7 +496,7 @@ def set_sfr(on):
     if any(r['active'] for r in info.get('heard', [])):
         return 409
     write_sfr(on)
-    try:  # en Docker el .ini se rehace en cada arranque: la elección se recuerda junto al SFR_DMR que había
+    try:  # hay instalaciones que rehacen el .ini en cada arranque: aquí queda la elección, junto al valor inicial
         with open(os.path.join(DATADIR, 'sfr.conf'), 'w') as h:
             h.write('%s %d\n' % (cfg('SFR_DMR', '0'), on))
     except OSError:
