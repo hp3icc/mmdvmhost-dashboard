@@ -384,7 +384,8 @@ def station():
             'rx': number(info.get('RXFrequency', '')), 'tx': number(info.get('TXFrequency', '')),
             'modes': {n: ini.get(s, {}).get('Enable', '') not in ('', '0') for s, n in (
                 ('D-Star', 'D-Star'), ('DMR', 'DMR'), ('System Fusion', 'YSF'), ('P25', 'P25'), ('NXDN', 'NXDN'), ('M17', 'M17'))},
-            'duplex': gen.get('Duplex', '0').lower() in ('1', 'true')}
+            'duplex': gen.get('Duplex', '0').lower() in ('1', 'true'),
+            'sfr': ini.get('DMR', {}).get('SFR', '') == '1'}
 
 
 def temperature():

@@ -137,6 +137,9 @@ WantedBy=multi-user.target
 
 El recolector necesita las mismas variables `DASH_*` que el dashboard, definidas en su propio servicio, y permiso de lectura sobre `MMDVM.ini`, los logs y los listados. Escucha solo en `127.0.0.1:8765`; lighttpd lo publica en `/live/`. Se puede cambiar el puerto con `DASH_LIVE_PORT`, y en tal caso hay que editar también `live.conf`. Para comprobar los datos que envía, abre `/live/state`.
 
+## SFR (repetidor DMR de una sola frecuencia)
+Con firmware MMDVM_HS 1.7.0 o superior (el que anuncia `SFR`), en simplex y con DMR activo, junto a «Simplex» aparece el indicador **SFR**: oscuro si está activado y rojo mientras repite. Es solo informativo: se activa con `SFR=1` en `[DMR]` de `MMDVM.ini` y requiere un MMDVMHost que entienda esa clave.
+
 ## Seguridad
 El dashboard es de solo lectura, no tiene inicio de sesión y muestra indicativos y frecuencias. No publica las contraseñas de `MMDVM.ini`. Protégelo si lo expones a Internet.
 

@@ -153,6 +153,7 @@ function station() {
         'tx' => (int) ($ini['Info']['TXFrequency'] ?? 0),
         'modes' => $modes,
         'duplex' => in_array(strtolower($ini['General']['Duplex'] ?? '0'), ['1', 'true'], true),
+        'sfr' => ($ini['DMR']['SFR'] ?? '') === '1',
         'temp' => $temp ? round($temp / 1000, 1) : null,
     ];
 }
